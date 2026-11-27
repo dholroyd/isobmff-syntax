@@ -171,6 +171,36 @@ fn write_field(buf: &mut Vec<u8>, bit_offset: usize, bits: u8, value: u32) -> us
     }
 }
 
+/// Validates that `count` fields of the given bit width fit in `data_len` bytes
+/// starting from `bit_offset`.
+fn validate_field_count(
+    data_len: usize,
+    bit_offset: usize,
+    count: u32,
+    bits: u8,
+) -> Result<(), ParseError> {
+    let max_count = match bits {
+        4 => data_len
+            .checked_mul(8)
+            .and_then(|total| total.checked_sub(bit_offset))
+            .map(|avail| avail / 4)
+            .unwrap_or(0),
+        8 | 16 | 32 => {
+            let byte_start = bit_offset.div_ceil(8);
+            let available = data_len.saturating_sub(byte_start);
+            available / (bits as usize / 8)
+        }
+        _ => unreachable!(),
+    };
+    if count as usize > max_count {
+        return Err(ParseError::InvalidEntryCount {
+            count,
+            max_possible: max_count.min(u32::MAX as usize) as u32,
+        });
+    }
+    Ok(())
+}
+
 /// Computes the bit offset after reading `count` consecutive fields of a given
 /// bit width, accounting for the byte-alignment behaviour of `read_field`.
 fn advance_fields(bit_offset: usize, count: usize, bits: u8) -> usize {
@@ -344,6 +374,16 @@ impl<'a> Iterator for CompactSampleToGroupIter<'a> {
             Err(e) => { self.remaining = 0; return Some(Err(e)); }
         };
         self.pair_bit_offset = new_offset;
+
+        if let Err(e) = validate_field_count(
+            self.data.len(),
+            self.index_bit_offset,
+            pattern_length,
+            self.index_bits,
+        ) {
+            self.remaining = 0;
+            return Some(Err(e));
+        }
 
         let entry_index_offset = self.index_bit_offset;
         self.index_bit_offset = advance_fields(
@@ -765,6 +805,34 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].sample_count, 5);
         assert_eq!(entries[0].group_description_indices, vec![10, 20]);
+    }
+
+    #[test]
+    fn rejects_pattern_length_exceeding_data() {
+        // 8-bit size codes, pattern_length=255 but only 2 bytes of index data
+        let flags: u32 = 0x0000A8;
+        let mut data = Vec::new();
+        data.extend_from_slice(&24u32.to_be_bytes());
+        data.extend_from_slice(b"csgp");
+        data.push(0);
+        data.push(0);
+        data.push(0);
+        data.push(flags as u8);
+        data.extend_from_slice(b"roll");
+        data.extend_from_slice(&1u32.to_be_bytes()); // pattern_count = 1
+        data.push(255); // pattern_length = 255 (way more than available)
+        data.push(5);   // sample_count
+        data.push(10);  // only 2 index bytes
+        data.push(20);
+
+        // Fix the box size to match actual data length
+        let len = data.len() as u32;
+        data[0..4].copy_from_slice(&len.to_be_bytes());
+
+        let view = CompactSampleToGroupBoxView::new(&data).unwrap();
+        let entries: Vec<_> = view.entries().collect::<Vec<_>>();
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].is_err(), "should reject oversized pattern_length");
     }
 
     #[test]
