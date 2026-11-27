@@ -2,7 +2,7 @@
 name = "isobmff-syntax"
 version = "0.1.0"
 edition = "2024"
-description = "Support for ISO Base Media File Format and MP4 data"
+description = "Zero-copy parsing for ISO Base Media File Format and MP4 data"
 repository = "https://github.com/dholroyd/isobmff-syntax.git"
 license = "MIT OR Apache-2.0"
 
