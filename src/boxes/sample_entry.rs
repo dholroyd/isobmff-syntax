@@ -151,7 +151,12 @@ pub trait VisualSampleEntry {
     fn frame_count(&self) -> u16;
 
     /// Returns the compressor name.
-    fn compressor_name(&self) -> &str;
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the length byte exceeds the 31 bytes available in the
+    /// field, or if the name is not valid UTF-8.
+    fn compressor_name(&self) -> Result<&str, ParseError>;
 
     /// Returns the bit depth (typically 24 for color).
     fn depth(&self) -> u16;
@@ -314,21 +319,6 @@ impl<'a> VisualSampleEntryView<'a> {
             });
         }
 
-        // Validate compressor name: length byte must not exceed 31 (the fixed field size)
-        let compressor_name_len = data[50] as usize;
-        if compressor_name_len > 31 {
-            return Err(ParseError::InvalidFieldSize {
-                field: "compressor_name_length",
-                size: data[50],
-            });
-        }
-        // Validate compressor name is valid UTF-8
-        if std::str::from_utf8(&data[51..51 + compressor_name_len]).is_err() {
-            return Err(ParseError::InvalidStringEncoding {
-                context: "compressor_name",
-            });
-        }
-
         Ok(Self { data, header })
     }
 
@@ -388,10 +378,20 @@ impl VisualSampleEntry for VisualSampleEntryView<'_> {
         BigEndian::read_u16(&self.data[48..50])
     }
 
-    fn compressor_name(&self) -> &str {
-        // Length and UTF-8 validated in constructor
-        let len = self.data[50] as usize;
-        std::str::from_utf8(&self.data[51..51 + len]).unwrap()
+    fn compressor_name(&self) -> Result<&str, ParseError> {
+        let len_byte = self.data[50];
+        if len_byte > 31 {
+            return Err(ParseError::InvalidFieldSize {
+                field: "compressor_name_length",
+                size: len_byte,
+            });
+        }
+        let len = len_byte as usize;
+        std::str::from_utf8(&self.data[51..51 + len]).map_err(|_| {
+            ParseError::InvalidStringEncoding {
+                context: "compressor_name",
+            }
+        })
     }
 
     fn depth(&self) -> u16 {
@@ -557,8 +557,8 @@ impl VisualSampleEntry for VisualSampleEntryOwned {
         self.frame_count
     }
 
-    fn compressor_name(&self) -> &str {
-        &self.compressor_name
+    fn compressor_name(&self) -> Result<&str, ParseError> {
+        Ok(&self.compressor_name)
     }
 
     fn depth(&self) -> u16 {
@@ -570,9 +570,17 @@ impl VisualSampleEntry for VisualSampleEntryOwned {
     }
 }
 
-impl<T: VisualSampleEntry + SampleEntry> From<&T> for VisualSampleEntryOwned {
-    fn from(source: &T) -> Self {
-        Self {
+impl From<&VisualSampleEntryOwned> for VisualSampleEntryOwned {
+    fn from(source: &VisualSampleEntryOwned) -> Self {
+        source.clone()
+    }
+}
+
+impl TryFrom<&VisualSampleEntryView<'_>> for VisualSampleEntryOwned {
+    type Error = ParseError;
+
+    fn try_from(source: &VisualSampleEntryView<'_>) -> Result<Self, Self::Error> {
+        Ok(Self {
             box_type: source.box_type(),
             data_reference_index: source.data_reference_index(),
             width: source.width(),
@@ -580,10 +588,10 @@ impl<T: VisualSampleEntry + SampleEntry> From<&T> for VisualSampleEntryOwned {
             horiz_resolution: source.horiz_resolution(),
             vert_resolution: source.vert_resolution(),
             frame_count: source.frame_count(),
-            compressor_name: source.compressor_name().to_string(),
+            compressor_name: source.compressor_name()?.to_string(),
             depth: source.depth(),
             children_data: source.children_data().to_vec(),
-        }
+        })
     }
 }
 
@@ -901,7 +909,7 @@ mod tests {
         assert_eq!(view.height(), 1080);
         assert_eq!(view.frame_count(), 1);
         assert_eq!(view.depth(), 24);
-        assert_eq!(view.compressor_name(), "Test");
+        assert_eq!(view.compressor_name().unwrap(), "Test");
     }
 
     #[test]
@@ -961,7 +969,7 @@ mod tests {
     fn visual_sample_entry_roundtrip() {
         let data = make_visual_sample_entry(b"avc1");
         let view = VisualSampleEntryView::new(&data).unwrap();
-        let owned = VisualSampleEntryOwned::from(&view);
+        let owned = VisualSampleEntryOwned::try_from(&view).unwrap();
 
         assert_eq!(owned.box_type, BoxCode::new(*b"avc1"));
         assert_eq!(owned.data_reference_index, 1);
@@ -1027,7 +1035,7 @@ mod tests {
         data[84..86].copy_from_slice(&(-1i16).to_be_bytes());
 
         let view = VisualSampleEntryView::new(&data).unwrap();
-        let owned = VisualSampleEntryOwned::from(&view);
+        let owned = VisualSampleEntryOwned::try_from(&view).unwrap();
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

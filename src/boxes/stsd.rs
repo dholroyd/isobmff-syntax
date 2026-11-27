@@ -71,8 +71,10 @@ impl SampleDescriptionChild {
 impl From<RawBox<'_>> for SampleDescriptionChild {
     fn from(raw: RawBox<'_>) -> Self {
         match SampleEntryKind::from_box_type(raw.box_type()) {
-            SampleEntryKind::Visual => match VisualSampleEntryView::new(raw.data()) {
-                Ok(v) => Self::Visual(VisualSampleEntryOwned::from(&v)),
+            SampleEntryKind::Visual => match VisualSampleEntryView::new(raw.data())
+                .and_then(|v| VisualSampleEntryOwned::try_from(&v))
+            {
+                Ok(v) => Self::Visual(v),
                 Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
             },
             SampleEntryKind::Audio => match AudioSampleEntryView::new(raw.data()) {
