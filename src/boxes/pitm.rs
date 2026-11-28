@@ -185,6 +185,8 @@ impl<T: PrimaryItemBox> From<&T> for PrimaryItemBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(PrimaryItemBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

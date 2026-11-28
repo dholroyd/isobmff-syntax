@@ -129,6 +129,8 @@ impl<T: ImmediateDataSizeBox> From<&T> for ImmediateDataSizeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ImmediateDataSizeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

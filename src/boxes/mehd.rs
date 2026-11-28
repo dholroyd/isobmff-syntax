@@ -189,6 +189,8 @@ impl<T: MovieExtendsHeaderBox> From<&T> for MovieExtendsHeaderBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(MovieExtendsHeaderBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -296,6 +296,8 @@ impl<T: AV1CodecConfigurationBox> From<&T> for AV1CodecConfigurationBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(AV1CodecConfigurationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

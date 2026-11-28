@@ -178,6 +178,8 @@ impl<T: ExtendedLanguageTagBox> From<&T> for ExtendedLanguageTagBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ExtendedLanguageTagBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

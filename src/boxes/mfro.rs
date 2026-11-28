@@ -160,6 +160,8 @@ impl<T: MovieFragmentRandomAccessOffsetBox> From<&T> for MovieFragmentRandomAcce
     }
 }
 
+crate::boxes::leaf_box!(MovieFragmentRandomAccessOffsetBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

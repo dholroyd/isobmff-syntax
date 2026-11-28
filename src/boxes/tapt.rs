@@ -183,6 +183,8 @@ impl<T: TrackApertureBox> From<&T> for TrackApertureBoxOwned {
     }
 }
 
+crate::boxes::container_box!(TrackApertureBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

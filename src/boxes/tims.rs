@@ -129,6 +129,8 @@ impl<T: TimeScaleEntryBox> From<&T> for TimeScaleEntryBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TimeScaleEntryBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

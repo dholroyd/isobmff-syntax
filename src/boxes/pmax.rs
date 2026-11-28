@@ -129,6 +129,8 @@ impl<T: LargestPacketSizeBox> From<&T> for LargestPacketSizeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(LargestPacketSizeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

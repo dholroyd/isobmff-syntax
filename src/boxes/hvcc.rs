@@ -461,6 +461,8 @@ impl<T: HEVCConfigurationBox> From<&T> for HEVCConfigurationBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(HEVCConfigurationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

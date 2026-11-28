@@ -189,6 +189,8 @@ impl<T: DegradationPriorityBox> From<&T> for DegradationPriorityBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(DegradationPriorityBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

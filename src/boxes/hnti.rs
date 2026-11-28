@@ -212,6 +212,8 @@ impl<T: HintTrackInfoBox> From<&T> for HintTrackInfoBoxOwned {
     }
 }
 
+crate::boxes::container_box!(HintTrackInfoBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

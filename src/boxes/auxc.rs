@@ -222,6 +222,8 @@ impl<T: AuxiliaryTypePropertyBox> From<&T> for AuxiliaryTypePropertyBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(AuxiliaryTypePropertyBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

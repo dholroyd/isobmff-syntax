@@ -1,0 +1,22 @@
+[package]
+name = "isobmff-syntax-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+mp4ra-rust = "0.6.0"
+
+[dependencies.isobmff-syntax]
+path = ".."
+
+[[bin]]
+name = "fuzz_boxes"
+path = "fuzz_targets/fuzz_boxes.rs"
+test = false
+doc = false
+bench = false

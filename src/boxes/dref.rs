@@ -261,6 +261,8 @@ impl<T: DataReferenceBox> From<&T> for DataReferenceBoxOwned {
     }
 }
 
+crate::boxes::container_box!(DataReferenceBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

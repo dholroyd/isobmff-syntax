@@ -328,6 +328,8 @@ impl<T: UserDataBox> From<&T> for UserDataBoxOwned {
     }
 }
 
+crate::boxes::container_box!(UserDataBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

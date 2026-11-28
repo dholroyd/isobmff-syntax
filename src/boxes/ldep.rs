@@ -172,6 +172,8 @@ impl<T: TierDependencyBox> From<&T> for TierDependencyBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TierDependencyBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

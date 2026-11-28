@@ -135,6 +135,8 @@ impl<T: PriorityRangeBox> From<&T> for PriorityRangeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(PriorityRangeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

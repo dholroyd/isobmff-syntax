@@ -129,6 +129,8 @@ impl<T: TotalRTPBytesWithHeaderBox> From<&T> for TotalRTPBytesWithHeaderBoxOwned
     }
 }
 
+crate::boxes::leaf_box!(TotalRTPBytesWithHeaderBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

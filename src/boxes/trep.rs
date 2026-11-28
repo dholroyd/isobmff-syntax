@@ -264,6 +264,8 @@ impl<T: TrackExtensionPropertiesBox> From<&T> for TrackExtensionPropertiesBoxOwn
     }
 }
 
+crate::boxes::container_box!(TrackExtensionPropertiesBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,56 @@
+name: Fuzz
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@nightly
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+
+      - uses: cargo-bins/cargo-binstall@main
+
+      - name: Install cargo-fuzz
+        run: cargo binstall --no-confirm cargo-fuzz
+
+      - name: Restore corpus
+        uses: actions/cache/restore@v4
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+
+      - name: Run fuzz_boxes for 60 seconds
+        working-directory: fuzz
+        run: |
+          cargo +nightly fuzz run fuzz_boxes -- \
+            -dict=dicts/isobmff.dict \
+            -rss_limit_mb=4096 \
+            -malloc_limit_mb=512 \
+            -max_total_time=60
+
+      - name: Save corpus
+        if: always() && github.event_name == 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts

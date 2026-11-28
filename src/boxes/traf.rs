@@ -491,6 +491,8 @@ impl<T: TrackFragmentBox> From<&T> for TrackFragmentBoxOwned {
     }
 }
 
+crate::boxes::container_box!(TrackFragmentBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

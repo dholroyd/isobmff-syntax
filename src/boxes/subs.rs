@@ -391,6 +391,8 @@ impl TryFrom<&SubSampleInformationBoxView<'_>> for SubSampleInformationBoxOwned 
     }
 }
 
+crate::boxes::leaf_box!(SubSampleInformationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

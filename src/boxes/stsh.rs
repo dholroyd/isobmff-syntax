@@ -202,6 +202,8 @@ impl<T: ShadowSyncSampleBox> From<&T> for ShadowSyncSampleBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ShadowSyncSampleBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

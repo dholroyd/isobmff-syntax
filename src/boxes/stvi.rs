@@ -208,6 +208,8 @@ impl<T: StereoVideoBox> From<&T> for StereoVideoBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(StereoVideoBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

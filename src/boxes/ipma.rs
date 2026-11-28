@@ -417,6 +417,8 @@ impl TryFrom<&ItemPropertyAssociationBoxView<'_>> for ItemPropertyAssociationBox
     }
 }
 
+crate::boxes::leaf_box!(ItemPropertyAssociationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

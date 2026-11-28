@@ -33,6 +33,13 @@ pub trait TypedBoxView<'a>: Sized {
 
     /// Parse from raw box bytes (header + payload).
     fn from_raw_box(data: &'a [u8]) -> Result<Self, ParseError>;
+
+    /// Returns an iterator over this box's child boxes, or `None` if this box
+    /// type does not contain child boxes.
+    ///
+    /// This lets generic code walk the box tree without knowing which box types
+    /// are containers, or where in each one the children start.
+    fn child_boxes(&self) -> Option<BoxIterator<'a>>;
 }
 
 /// A raw box wrapper providing access to unparsed box data.
@@ -308,6 +315,35 @@ mod tests {
         data.extend_from_slice(box_type);
         data.extend_from_slice(payload);
         data
+    }
+
+    #[test]
+    fn child_boxes_of_plain_container() {
+        let free = make_box(b"free", &[]);
+        let moov = make_box(b"moov", &free);
+        let view = crate::boxes::moov::MovieBoxView::from_raw_box(&moov).unwrap();
+        let children: Vec<_> = view.child_boxes().unwrap().collect();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].box_type(), BoxCode::FREE);
+    }
+
+    #[test]
+    fn child_boxes_skips_full_box_and_entry_count() {
+        let url = make_box(b"url ", &[0, 0, 0, 1]);
+        let mut payload = vec![0, 0, 0, 0, 0, 0, 0, 1];
+        payload.extend_from_slice(&url);
+        let dref = make_box(b"dref", &payload);
+        let view = crate::boxes::dref::DataReferenceBoxView::from_raw_box(&dref).unwrap();
+        let children: Vec<_> = view.child_boxes().unwrap().collect();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].box_type(), BoxCode::new(*b"url "));
+    }
+
+    #[test]
+    fn child_boxes_of_leaf_is_none() {
+        let ftyp = make_box(b"ftyp", b"isom\0\0\0\0");
+        let view = crate::boxes::ftyp::FileTypeBoxView::from_raw_box(&ftyp).unwrap();
+        assert!(view.child_boxes().is_none());
     }
 
     #[test]

@@ -129,6 +129,8 @@ impl<T: TotalMediaBytesBox> From<&T> for TotalMediaBytesBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TotalMediaBytesBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

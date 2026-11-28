@@ -131,6 +131,8 @@ impl<T: OriginalFormatBox> From<&T> for OriginalFormatBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(OriginalFormatBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -155,6 +155,8 @@ impl<T: OperatingPointsInformationBox> From<&T> for OperatingPointsInformationBo
     }
 }
 
+crate::boxes::leaf_box!(OperatingPointsInformationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

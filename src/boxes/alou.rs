@@ -228,6 +228,8 @@ impl<T: AlbumLoudnessInfoBox> From<&T> for AlbumLoudnessInfoBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(AlbumLoudnessInfoBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

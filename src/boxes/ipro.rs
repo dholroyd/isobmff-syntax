@@ -234,6 +234,8 @@ impl<T: ItemProtectionBox> From<&T> for ItemProtectionBoxOwned {
     }
 }
 
+crate::boxes::container_box!(ItemProtectionBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

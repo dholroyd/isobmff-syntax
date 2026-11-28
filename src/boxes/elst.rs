@@ -281,6 +281,8 @@ impl<T: EditListBox> From<&T> for EditListBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(EditListBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -723,6 +723,8 @@ impl TryFrom<&ItemLocationBoxView<'_>> for ItemLocationBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ItemLocationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -214,6 +214,8 @@ impl<T: DataInformationBox> From<&T> for DataInformationBoxOwned {
     }
 }
 
+crate::boxes::container_box!(DataInformationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

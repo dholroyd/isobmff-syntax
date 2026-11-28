@@ -189,6 +189,8 @@ impl<T: TrackFragmentBaseMediaDecodeTimeBox> From<&T> for TrackFragmentBaseMedia
     }
 }
 
+crate::boxes::leaf_box!(TrackFragmentBaseMediaDecodeTimeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

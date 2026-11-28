@@ -259,6 +259,12 @@ impl<T: SampleDescriptionBox> From<&T> for SampleDescriptionBoxOwned {
     }
 }
 
+impl<'a> crate::boxes::ChildBoxes<'a> for SampleDescriptionBoxView<'a> {
+    fn child_boxes(&self) -> Option<crate::container::BoxIterator<'a>> {
+        Some(self.entries())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

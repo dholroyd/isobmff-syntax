@@ -445,6 +445,8 @@ impl<T: SampleGroupDescriptionBox> From<&T> for SampleGroupDescriptionBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SampleGroupDescriptionBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

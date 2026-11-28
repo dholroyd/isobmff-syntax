@@ -177,6 +177,8 @@ impl<T: RelativeLocationBox> From<&T> for RelativeLocationBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(RelativeLocationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

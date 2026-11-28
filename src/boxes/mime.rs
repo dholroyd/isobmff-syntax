@@ -186,6 +186,8 @@ impl TryFrom<&MIMEBoxView<'_>> for MIMEBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(MIMEBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

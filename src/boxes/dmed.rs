@@ -129,6 +129,8 @@ impl<T: MediaDurationBox> From<&T> for MediaDurationBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(MediaDurationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

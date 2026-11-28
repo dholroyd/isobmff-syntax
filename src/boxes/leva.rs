@@ -309,6 +309,8 @@ impl TryFrom<&LevelAssignmentBoxView<'_>> for LevelAssignmentBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(LevelAssignmentBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

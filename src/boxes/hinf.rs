@@ -484,6 +484,8 @@ impl<T: HintInfoBox> From<&T> for HintInfoBoxOwned {
     }
 }
 
+crate::boxes::container_box!(HintInfoBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

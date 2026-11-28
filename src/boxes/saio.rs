@@ -304,6 +304,8 @@ impl<T: SampleAuxiliaryInformationOffsetsBox> From<&T> for SampleAuxiliaryInform
     }
 }
 
+crate::boxes::leaf_box!(SampleAuxiliaryInformationOffsetsBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

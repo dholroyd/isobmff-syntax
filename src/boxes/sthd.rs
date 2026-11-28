@@ -135,6 +135,8 @@ impl<T: SubtitleMediaHeaderBox> From<&T> for SubtitleMediaHeaderBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SubtitleMediaHeaderBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

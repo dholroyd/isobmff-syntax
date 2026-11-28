@@ -198,6 +198,8 @@ impl<T: PixelInformationBox> From<&T> for PixelInformationBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(PixelInformationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

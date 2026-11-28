@@ -216,6 +216,8 @@ impl<T: KindBox> From<&T> for KindBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(KindBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

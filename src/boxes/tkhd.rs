@@ -461,6 +461,8 @@ impl<T: TrackHeaderBox> From<&T> for TrackHeaderBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TrackHeaderBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

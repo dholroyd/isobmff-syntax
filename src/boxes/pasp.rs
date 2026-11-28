@@ -147,6 +147,8 @@ impl<T: PixelAspectRatioBox> From<&T> for PixelAspectRatioBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(PixelAspectRatioBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -297,6 +297,8 @@ impl<T: CompactSampleSizeBox> From<&T> for CompactSampleSizeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(CompactSampleSizeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

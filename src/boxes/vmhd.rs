@@ -188,6 +188,8 @@ impl<T: VideoMediaHeaderBox> From<&T> for VideoMediaHeaderBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(VideoMediaHeaderBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

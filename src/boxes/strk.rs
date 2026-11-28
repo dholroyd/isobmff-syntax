@@ -238,6 +238,8 @@ impl<T: SubTrackBox> From<&T> for SubTrackBoxOwned {
     }
 }
 
+crate::boxes::container_box!(SubTrackBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

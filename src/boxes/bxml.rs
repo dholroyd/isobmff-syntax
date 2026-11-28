@@ -162,6 +162,8 @@ impl<T: BinaryXmlBox> From<&T> for BinaryXmlBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(BinaryXmlBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

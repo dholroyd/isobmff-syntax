@@ -526,6 +526,8 @@ impl<T: TrackRunBox> From<&T> for TrackRunBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TrackRunBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

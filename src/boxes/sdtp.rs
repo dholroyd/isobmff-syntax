@@ -290,6 +290,8 @@ impl<T: SampleDependencyTypeBox> From<&T> for SampleDependencyTypeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SampleDependencyTypeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

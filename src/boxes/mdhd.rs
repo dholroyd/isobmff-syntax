@@ -290,6 +290,8 @@ impl<T: MediaHeaderBox> From<&T> for MediaHeaderBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(MediaHeaderBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

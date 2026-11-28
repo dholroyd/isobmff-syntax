@@ -353,6 +353,8 @@ impl<T: SampleAuxiliaryInformationSizesBox> From<&T> for SampleAuxiliaryInformat
     }
 }
 
+crate::boxes::leaf_box!(SampleAuxiliaryInformationSizesBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

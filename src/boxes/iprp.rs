@@ -252,6 +252,8 @@ impl<T: ItemPropertiesBox> From<&T> for ItemPropertiesBoxOwned {
     }
 }
 
+crate::boxes::container_box!(ItemPropertiesBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

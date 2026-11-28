@@ -515,6 +515,8 @@ impl<T: ItemInfoEntryBox> From<&T> for ItemInfoEntryBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ItemInfoEntryBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -303,6 +303,8 @@ impl<T: ItemInfoBox> From<&T> for ItemInfoBoxOwned {
     }
 }
 
+crate::boxes::container_box!(ItemInfoBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

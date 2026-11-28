@@ -234,6 +234,8 @@ impl<T: FDSessionGroupBox> From<&T> for FDSessionGroupBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(FDSessionGroupBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -130,6 +130,8 @@ impl<T: SmallestRelativeTimeBox> From<&T> for SmallestRelativeTimeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SmallestRelativeTimeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

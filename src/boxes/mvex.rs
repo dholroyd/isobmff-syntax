@@ -283,6 +283,8 @@ impl<T: MovieExtendsBox> From<&T> for MovieExtendsBoxOwned {
     }
 }
 
+crate::boxes::container_box!(MovieExtendsBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

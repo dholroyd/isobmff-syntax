@@ -161,6 +161,8 @@ impl<T: XmlBox> From<&T> for XmlBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(XmlBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

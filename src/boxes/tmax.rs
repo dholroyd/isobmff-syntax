@@ -130,6 +130,8 @@ impl<T: LargestRelativeTimeBox> From<&T> for LargestRelativeTimeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(LargestRelativeTimeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -303,6 +303,8 @@ impl TryFrom<&GroupIdToNameBoxView<'_>> for GroupIdToNameBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(GroupIdToNameBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

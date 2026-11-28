@@ -207,6 +207,8 @@ impl<T: PaddingBitsBox> From<&T> for PaddingBitsBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(PaddingBitsBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -158,6 +158,8 @@ impl<T: SamplingRateBox> From<&T> for SamplingRateBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SamplingRateBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

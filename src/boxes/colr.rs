@@ -389,6 +389,8 @@ impl<T: ColorInformationBox> From<&T> for ColorInformationBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ColorInformationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

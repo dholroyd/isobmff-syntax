@@ -412,6 +412,8 @@ impl<T: TrackFragmentRandomAccessBox> From<&T> for TrackFragmentRandomAccessBoxO
     }
 }
 
+crate::boxes::leaf_box!(TrackFragmentRandomAccessBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

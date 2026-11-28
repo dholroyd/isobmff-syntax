@@ -186,6 +186,8 @@ impl TryFrom<&URIBoxView<'_>> for URIBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(URIBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

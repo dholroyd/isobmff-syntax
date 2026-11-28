@@ -269,6 +269,8 @@ impl<T: FileReservoirBox> From<&T> for FileReservoirBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(FileReservoirBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

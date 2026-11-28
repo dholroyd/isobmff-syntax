@@ -256,6 +256,8 @@ impl<T: MovieFragmentRandomAccessBox> From<&T> for MovieFragmentRandomAccessBoxO
     }
 }
 
+crate::boxes::container_box!(MovieFragmentRandomAccessBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

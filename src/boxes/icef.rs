@@ -172,6 +172,8 @@ impl<T: ImageExtentFrameBox> From<&T> for ImageExtentFrameBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ImageExtentFrameBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

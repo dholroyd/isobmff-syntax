@@ -296,6 +296,8 @@ impl<T: TrackEncryptionBox> From<&T> for TrackEncryptionBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TrackEncryptionBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

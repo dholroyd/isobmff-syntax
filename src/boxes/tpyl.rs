@@ -129,6 +129,8 @@ impl<T: TotalRTPBytesBox> From<&T> for TotalRTPBytesBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TotalRTPBytesBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

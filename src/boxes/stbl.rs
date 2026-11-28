@@ -761,6 +761,8 @@ impl<T: SampleTableBox> From<&T> for SampleTableBoxOwned {
     }
 }
 
+crate::boxes::container_box!(SampleTableBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

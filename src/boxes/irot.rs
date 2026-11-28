@@ -155,6 +155,8 @@ impl<T: ImageRotationBox> From<&T> for ImageRotationBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ImageRotationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -279,6 +279,8 @@ impl<T: SampleToGroupBox> From<&T> for SampleToGroupBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SampleToGroupBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

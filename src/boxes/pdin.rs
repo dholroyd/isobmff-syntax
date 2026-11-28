@@ -204,6 +204,8 @@ impl<T: ProgressiveDownloadInfoBox> From<&T> for ProgressiveDownloadInfoBoxOwned
     }
 }
 
+crate::boxes::leaf_box!(ProgressiveDownloadInfoBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

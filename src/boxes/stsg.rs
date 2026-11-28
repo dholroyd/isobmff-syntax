@@ -223,6 +223,8 @@ impl<T: SubTrackSampleGroupBox> From<&T> for SubTrackSampleGroupBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SubTrackSampleGroupBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

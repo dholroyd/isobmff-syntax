@@ -197,6 +197,8 @@ impl<T: SvcDependencyRangeBox> From<&T> for SvcDependencyRangeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SvcDependencyRangeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -134,6 +134,8 @@ impl<T: JPEGConfigurationBox> From<&T> for JPEGConfigurationBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(JPEGConfigurationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

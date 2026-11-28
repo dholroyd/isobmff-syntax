@@ -217,6 +217,8 @@ impl<T: SampleToChunkBox> From<&T> for SampleToChunkBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SampleToChunkBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

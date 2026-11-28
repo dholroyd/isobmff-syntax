@@ -177,6 +177,8 @@ impl<T: ImageSpatialExtentsBox> From<&T> for ImageSpatialExtentsBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ImageSpatialExtentsBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -589,6 +589,8 @@ impl TryFrom<&AVCConfigurationBoxView<'_>> for AVCConfigurationBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(AVCConfigurationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

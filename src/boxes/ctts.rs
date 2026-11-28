@@ -254,6 +254,8 @@ impl<T: CompositionTimeToSampleBox> From<&T> for CompositionTimeToSampleBoxOwned
     }
 }
 
+crate::boxes::leaf_box!(CompositionTimeToSampleBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -219,6 +219,8 @@ impl<T: SchemeInformationBox> From<&T> for SchemeInformationBoxOwned {
     }
 }
 
+crate::boxes::container_box!(SchemeInformationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

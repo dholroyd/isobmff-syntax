@@ -169,6 +169,8 @@ impl<T: ESDescriptorBox> From<&T> for ESDescriptorBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ESDescriptorBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

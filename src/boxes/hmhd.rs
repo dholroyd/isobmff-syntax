@@ -212,6 +212,8 @@ impl<T: HintMediaHeaderBox> From<&T> for HintMediaHeaderBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(HintMediaHeaderBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

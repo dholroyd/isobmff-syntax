@@ -222,6 +222,8 @@ impl<T: MasteringDisplayColourVolumeBox> From<&T> for MasteringDisplayColourVolu
     }
 }
 
+crate::boxes::leaf_box!(MasteringDisplayColourVolumeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

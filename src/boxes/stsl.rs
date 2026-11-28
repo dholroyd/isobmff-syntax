@@ -207,6 +207,8 @@ impl<T: SampleScaleBox> From<&T> for SampleScaleBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SampleScaleBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

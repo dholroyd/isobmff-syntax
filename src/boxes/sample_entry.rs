@@ -244,12 +244,7 @@ impl<'a> SampleEntryView<'a> {
 
     /// Returns the payload data after the sample entry header (child boxes).
     pub fn children_data(&self) -> &'a [u8] {
-        let header_size = self.header_size();
-        if self.data.len() > header_size {
-            &self.data[header_size..]
-        } else {
-            &[]
-        }
+        &self.data[self.header_size().min(self.data.len())..]
     }
 }
 
@@ -335,11 +330,7 @@ impl<'a> VisualSampleEntryView<'a> {
 
     /// Returns the payload data after the visual sample entry header (child boxes).
     pub fn children_data(&self) -> &'a [u8] {
-        if self.data.len() > VISUAL_HEADER_SIZE {
-            &self.data[VISUAL_HEADER_SIZE..]
-        } else {
-            &[]
-        }
+        &self.data[VISUAL_HEADER_SIZE.min(self.data.len())..]
     }
 }
 
@@ -649,11 +640,7 @@ impl<'a> AudioSampleEntryView<'a> {
 
     /// Returns the payload data after the audio sample entry header (child boxes).
     pub fn children_data(&self) -> &'a [u8] {
-        if self.data.len() > AUDIO_HEADER_SIZE {
-            &self.data[AUDIO_HEADER_SIZE..]
-        } else {
-            &[]
-        }
+        &self.data[AUDIO_HEADER_SIZE.min(self.data.len())..]
     }
 }
 

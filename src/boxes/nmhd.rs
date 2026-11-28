@@ -136,6 +136,8 @@ impl<T: NullMediaHeaderBox> From<&T> for NullMediaHeaderBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(NullMediaHeaderBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

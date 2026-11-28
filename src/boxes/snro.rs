@@ -129,6 +129,8 @@ impl<T: SequenceOffsetBox> From<&T> for SequenceOffsetBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SequenceOffsetBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

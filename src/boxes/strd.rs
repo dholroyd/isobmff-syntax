@@ -211,6 +211,8 @@ impl<T: SubTrackDefinitionBox> From<&T> for SubTrackDefinitionBoxOwned {
     }
 }
 
+crate::boxes::container_box!(SubTrackDefinitionBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

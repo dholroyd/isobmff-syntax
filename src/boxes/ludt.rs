@@ -242,6 +242,8 @@ impl<T: LoudnessBaseBox> From<&T> for LoudnessBaseBoxOwned {
     }
 }
 
+crate::boxes::container_box!(LoudnessBaseBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

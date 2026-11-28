@@ -129,6 +129,8 @@ impl<T: RepeatedDataSizeBox> From<&T> for RepeatedDataSizeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(RepeatedDataSizeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

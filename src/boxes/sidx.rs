@@ -370,6 +370,8 @@ impl<T: SegmentIndexBox> From<&T> for SegmentIndexBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SegmentIndexBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

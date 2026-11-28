@@ -208,6 +208,8 @@ impl<T: TrackTypeBox> From<&T> for TrackTypeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TrackTypeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

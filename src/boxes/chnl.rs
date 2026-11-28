@@ -519,6 +519,8 @@ impl<T: ChannelLayoutBox> From<&T> for ChannelLayoutBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ChannelLayoutBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

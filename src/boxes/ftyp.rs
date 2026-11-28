@@ -221,6 +221,8 @@ impl<T: FileTypeBox> From<&T> for FileTypeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(FileTypeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

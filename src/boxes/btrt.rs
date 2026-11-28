@@ -169,6 +169,8 @@ impl<T: BitrateBox> From<&T> for BitrateBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(BitrateBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

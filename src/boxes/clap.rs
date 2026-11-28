@@ -258,6 +258,8 @@ impl<T: CleanApertureBox> From<&T> for CleanApertureBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(CleanApertureBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

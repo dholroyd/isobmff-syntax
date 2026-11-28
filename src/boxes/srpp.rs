@@ -285,6 +285,8 @@ impl<T: SRTPProcessBox> From<&T> for SRTPProcessBoxOwned {
     }
 }
 
+crate::boxes::container_box!(SRTPProcessBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -130,6 +130,8 @@ impl<T: LayerSelectionBox> From<&T> for LayerSelectionBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(LayerSelectionBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

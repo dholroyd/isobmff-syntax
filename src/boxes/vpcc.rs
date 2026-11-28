@@ -319,6 +319,8 @@ impl<T: VPCodecConfigurationBox> From<&T> for VPCodecConfigurationBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(VPCodecConfigurationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

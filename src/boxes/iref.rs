@@ -245,6 +245,8 @@ impl<T: ItemReferenceBox> From<&T> for ItemReferenceBoxOwned {
     }
 }
 
+crate::boxes::container_box!(ItemReferenceBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

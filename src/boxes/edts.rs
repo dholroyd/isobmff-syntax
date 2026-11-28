@@ -214,6 +214,8 @@ impl<T: EditBox> From<&T> for EditBoxOwned {
     }
 }
 
+crate::boxes::container_box!(EditBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

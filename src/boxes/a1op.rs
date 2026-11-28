@@ -122,6 +122,8 @@ impl<T: AV1OperatingPointSelectorBox> From<&T> for AV1OperatingPointSelectorBoxO
     }
 }
 
+crate::boxes::leaf_box!(AV1OperatingPointSelectorBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

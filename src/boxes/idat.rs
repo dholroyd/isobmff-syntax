@@ -129,6 +129,8 @@ impl<T: ItemDataBox> From<&T> for ItemDataBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ItemDataBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

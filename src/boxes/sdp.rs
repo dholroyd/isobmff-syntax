@@ -142,6 +142,8 @@ impl TryFrom<&SDPBoxView<'_>> for SDPBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SDPBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

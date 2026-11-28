@@ -336,6 +336,8 @@ impl<T: FDItemInformationBox> From<&T> for FDItemInformationBoxOwned {
     }
 }
 
+crate::boxes::container_box!(FDItemInformationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

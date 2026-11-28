@@ -162,6 +162,8 @@ impl<T: FLACSpecificBox> From<&T> for FLACSpecificBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(FLACSpecificBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

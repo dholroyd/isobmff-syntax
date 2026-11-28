@@ -562,6 +562,8 @@ impl<T: MetadataBox> From<&T> for MetadataBoxOwned {
     }
 }
 
+crate::boxes::container_box!(MetadataBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

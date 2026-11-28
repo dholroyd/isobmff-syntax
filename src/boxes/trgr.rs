@@ -368,6 +368,8 @@ impl<T: TrackGroupTypeBox> From<&T> for TrackGroupTypeBoxOwned {
     }
 }
 
+crate::boxes::container_box!(TrackGroupBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

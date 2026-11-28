@@ -152,6 +152,8 @@ impl<T: ImageMirrorBox> From<&T> for ImageMirrorBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ImageMirrorBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

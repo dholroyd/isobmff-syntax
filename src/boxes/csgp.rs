@@ -725,6 +725,8 @@ impl TryFrom<&CompactSampleToGroupBoxView<'_>> for CompactSampleToGroupBoxOwned 
     }
 }
 
+crate::boxes::leaf_box!(CompactSampleToGroupBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

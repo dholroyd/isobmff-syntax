@@ -236,6 +236,8 @@ impl<T: SchemeTypeBox> From<&T> for SchemeTypeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SchemeTypeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

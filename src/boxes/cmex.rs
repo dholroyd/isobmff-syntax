@@ -361,6 +361,8 @@ impl<T: CameraExtrinsicMatrixBox> From<&T> for CameraExtrinsicMatrixBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(CameraExtrinsicMatrixBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

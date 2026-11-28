@@ -373,6 +373,8 @@ impl<T: TrackReferenceTypeBox> From<&T> for TrackReferenceTypeBoxOwned {
     }
 }
 
+crate::boxes::container_box!(TrackReferenceBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

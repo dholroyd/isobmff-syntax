@@ -227,6 +227,8 @@ impl<T: ProducerReferenceTimeBox> From<&T> for ProducerReferenceTimeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ProducerReferenceTimeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

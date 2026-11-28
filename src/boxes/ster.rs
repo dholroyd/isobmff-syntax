@@ -207,6 +207,8 @@ impl<T: StereoEntityGroupBox> From<&T> for StereoEntityGroupBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(StereoEntityGroupBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

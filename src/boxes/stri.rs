@@ -255,6 +255,8 @@ impl<T: SubTrackInformationBox> From<&T> for SubTrackInformationBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SubTrackInformationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

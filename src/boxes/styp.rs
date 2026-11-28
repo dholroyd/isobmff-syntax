@@ -210,6 +210,8 @@ impl<T: SegmentTypeBox> From<&T> for SegmentTypeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SegmentTypeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

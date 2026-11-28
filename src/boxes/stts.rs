@@ -212,6 +212,8 @@ impl<T: TimeToSampleBox> From<&T> for TimeToSampleBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TimeToSampleBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

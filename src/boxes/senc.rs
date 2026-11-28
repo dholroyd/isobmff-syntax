@@ -411,6 +411,8 @@ impl From<&SampleEncryptionBoxView<'_>> for SampleEncryptionBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SampleEncryptionBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

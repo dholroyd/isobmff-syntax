@@ -205,6 +205,8 @@ impl<T: AlternativeEntityGroupBox> From<&T> for AlternativeEntityGroupBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(AlternativeEntityGroupBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

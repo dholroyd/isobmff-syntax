@@ -417,6 +417,8 @@ impl TryFrom<&ViewIdentifierBoxView<'_>> for ViewIdentifierBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ViewIdentifierBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

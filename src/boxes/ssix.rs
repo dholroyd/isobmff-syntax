@@ -315,6 +315,8 @@ impl TryFrom<&SubsegmentIndexBoxView<'_>> for SubsegmentIndexBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SubsegmentIndexBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

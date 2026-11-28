@@ -150,6 +150,8 @@ impl<T: MaxDataRateBox> From<&T> for MaxDataRateBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(MaxDataRateBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

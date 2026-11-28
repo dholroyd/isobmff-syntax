@@ -213,6 +213,8 @@ impl<T: TrackSelectionBox> From<&T> for TrackSelectionBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TrackSelectionBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

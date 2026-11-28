@@ -284,6 +284,8 @@ impl<T: CompositionToDecodeBox> From<&T> for CompositionToDecodeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(CompositionToDecodeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

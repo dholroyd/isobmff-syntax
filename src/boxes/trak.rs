@@ -429,6 +429,8 @@ impl<T: TrackBox> From<&T> for TrackBoxOwned {
     }
 }
 
+crate::boxes::container_box!(TrackBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

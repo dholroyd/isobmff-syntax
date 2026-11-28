@@ -251,6 +251,8 @@ impl<T: PartitionEntryBox> From<&T> for PartitionEntryBoxOwned {
     }
 }
 
+crate::boxes::container_box!(PartitionEntryBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

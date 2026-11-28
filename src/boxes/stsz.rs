@@ -369,6 +369,8 @@ impl<T: SampleSizeBox> From<&T> for SampleSizeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SampleSizeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

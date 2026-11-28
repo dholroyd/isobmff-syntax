@@ -352,6 +352,8 @@ impl<T: MovieBox> From<&T> for MovieBoxOwned {
     }
 }
 
+crate::boxes::container_box!(MovieBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

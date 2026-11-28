@@ -315,6 +315,8 @@ impl<T: ProtectionSystemSpecificHeaderBox> From<&T> for ProtectionSystemSpecific
     }
 }
 
+crate::boxes::leaf_box!(ProtectionSystemSpecificHeaderBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

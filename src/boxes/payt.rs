@@ -163,6 +163,8 @@ impl<T: PayloadTypeBox> From<&T> for PayloadTypeBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(PayloadTypeBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

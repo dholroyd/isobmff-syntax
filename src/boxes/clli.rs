@@ -150,6 +150,8 @@ impl<T: ContentLightLevelBox> From<&T> for ContentLightLevelBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ContentLightLevelBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -129,6 +129,8 @@ impl<T: NumRTPPacketsBox> From<&T> for NumRTPPacketsBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(NumRTPPacketsBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

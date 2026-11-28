@@ -195,6 +195,8 @@ impl MediaDataBoxRef {
     }
 }
 
+crate::boxes::leaf_box!(MediaDataBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

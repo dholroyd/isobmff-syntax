@@ -129,6 +129,8 @@ impl<T: TimeOffsetBox> From<&T> for TimeOffsetBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TimeOffsetBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -199,6 +199,8 @@ impl<T: CopyrightBox> From<&T> for CopyrightBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(CopyrightBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

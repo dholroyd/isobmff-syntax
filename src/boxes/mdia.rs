@@ -315,6 +315,8 @@ impl<T: MediaBox> From<&T> for MediaBoxOwned {
     }
 }
 
+crate::boxes::container_box!(MediaBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

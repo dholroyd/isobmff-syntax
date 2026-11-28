@@ -283,6 +283,8 @@ impl<T: ProtectionSchemeInfoBox> From<&T> for ProtectionSchemeInfoBoxOwned {
     }
 }
 
+crate::boxes::container_box!(ProtectionSchemeInfoBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

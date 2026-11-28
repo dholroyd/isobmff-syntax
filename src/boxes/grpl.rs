@@ -412,6 +412,8 @@ impl<T: EntityGroupEntryBox> From<&T> for EntityGroupEntryBoxOwned {
     }
 }
 
+crate::boxes::container_box!(EntityToGroupBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

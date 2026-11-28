@@ -212,6 +212,8 @@ impl<T: CodingConstraintsBox> From<&T> for CodingConstraintsBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(CodingConstraintsBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

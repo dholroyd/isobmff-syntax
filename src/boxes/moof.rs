@@ -285,6 +285,8 @@ impl<T: MovieFragmentBox> From<&T> for MovieFragmentBoxOwned {
     }
 }
 
+crate::boxes::container_box!(MovieFragmentBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

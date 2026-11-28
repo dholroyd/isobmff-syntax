@@ -171,6 +171,8 @@ impl<T: TrackLoudnessInfoBox> From<&T> for TrackLoudnessInfoBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TrackLoudnessInfoBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

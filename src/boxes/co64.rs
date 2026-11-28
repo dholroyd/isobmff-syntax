@@ -190,6 +190,8 @@ impl<T: ChunkLargeOffsetBox> From<&T> for ChunkLargeOffsetBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(ChunkLargeOffsetBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

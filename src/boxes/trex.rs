@@ -239,6 +239,8 @@ impl<T: TrackExtendsBox> From<&T> for TrackExtendsBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TrackExtendsBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

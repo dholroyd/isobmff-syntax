@@ -129,6 +129,8 @@ impl<T: NumPacketsBox> From<&T> for NumPacketsBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(NumPacketsBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

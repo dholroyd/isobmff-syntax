@@ -265,6 +265,8 @@ impl TryFrom<&OpusSpecificBoxView<'_>> for OpusSpecificBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(OpusSpecificBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

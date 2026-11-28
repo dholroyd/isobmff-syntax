@@ -12,9 +12,49 @@ macro_rules! impl_typed_box_view {
                 fn from_raw_box(data: &'a [u8]) -> Result<Self, crate::error::ParseError> {
                     Self::new(data)
                 }
+
+                fn child_boxes(&self) -> Option<crate::container::BoxIterator<'a>> {
+                    <Self as crate::boxes::ChildBoxes<'a>>::child_boxes(self)
+                }
             }
         )*
     };
+}
+
+/// Implement [`ChildBoxes`] for a box view that never has child boxes.
+macro_rules! leaf_box {
+    ( $View:ident ) => {
+        impl<'a> crate::boxes::ChildBoxes<'a> for $View<'a> {
+            fn child_boxes(&self) -> Option<crate::container::BoxIterator<'a>> {
+                None
+            }
+        }
+    };
+}
+pub(crate) use leaf_box;
+
+/// Implement [`ChildBoxes`] for a box view whose inherent `children()` method
+/// returns its child boxes.
+macro_rules! container_box {
+    ( $View:ident ) => {
+        impl<'a> crate::boxes::ChildBoxes<'a> for $View<'a> {
+            fn child_boxes(&self) -> Option<crate::container::BoxIterator<'a>> {
+                Some(self.children())
+            }
+        }
+    };
+}
+pub(crate) use container_box;
+
+/// Supplies [`TypedBoxView::child_boxes`](crate::container::TypedBoxView::child_boxes)
+/// for each view in [`for_each_box_view!`].
+///
+/// `impl_typed_box_view` cannot tell which views are containers, so every box
+/// module states it by implementing this trait, either directly or with
+/// `container_box!` or `leaf_box!`. Leaving it out is a compile error, so a
+/// newly added box cannot silently be treated as a leaf.
+pub(crate) trait ChildBoxes<'a> {
+    fn child_boxes(&self) -> Option<crate::container::BoxIterator<'a>>;
 }
 
 // Container boxes

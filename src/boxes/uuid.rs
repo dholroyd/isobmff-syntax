@@ -161,6 +161,8 @@ impl<T: UserExtensionBox> From<&T> for UserExtensionBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(UserExtensionBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -196,6 +196,8 @@ impl<T: TierInfoBox> From<&T> for TierInfoBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TierInfoBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -425,6 +425,8 @@ impl<T: MovieHeaderBox> From<&T> for MovieHeaderBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(MovieHeaderBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

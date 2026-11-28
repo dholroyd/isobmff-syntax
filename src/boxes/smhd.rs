@@ -166,6 +166,8 @@ impl<T: SoundMediaHeaderBox> From<&T> for SoundMediaHeaderBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SoundMediaHeaderBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

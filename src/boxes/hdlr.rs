@@ -259,6 +259,8 @@ impl<T: HandlerReferenceBox + ?Sized> From<&T> for HandlerReferenceBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(HandlerReferenceBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

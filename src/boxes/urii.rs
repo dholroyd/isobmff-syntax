@@ -162,6 +162,8 @@ impl<T: URIInitBox> From<&T> for URIInitBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(URIInitBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -178,6 +178,8 @@ impl<T: AV1LayerConfigurationBox> From<&T> for AV1LayerConfigurationBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(AV1LayerConfigurationBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

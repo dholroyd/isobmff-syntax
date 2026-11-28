@@ -276,6 +276,8 @@ impl<T: FECReservoirBox> From<&T> for FECReservoirBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(FECReservoirBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

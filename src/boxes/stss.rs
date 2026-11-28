@@ -196,6 +196,8 @@ impl<T: SyncSampleBox> From<&T> for SyncSampleBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(SyncSampleBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

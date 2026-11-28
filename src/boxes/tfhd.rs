@@ -393,6 +393,8 @@ impl<T: TrackFragmentHeaderBox> From<&T> for TrackFragmentHeaderBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(TrackFragmentHeaderBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

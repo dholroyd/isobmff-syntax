@@ -282,6 +282,8 @@ impl<T: RestrictedSchemeInfoBox> From<&T> for RestrictedSchemeInfoBoxOwned {
     }
 }
 
+crate::boxes::container_box!(RestrictedSchemeInfoBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;

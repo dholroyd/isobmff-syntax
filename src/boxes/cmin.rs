@@ -218,6 +218,8 @@ impl<T: CameraIntrinsicMatrixBox> From<&T> for CameraIntrinsicMatrixBoxOwned {
     }
 }
 
+crate::boxes::leaf_box!(CameraIntrinsicMatrixBoxView);
+
 #[cfg(test)]
 mod tests {
     use super::*;
