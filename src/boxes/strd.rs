@@ -8,11 +8,13 @@
 //! ```
 
 use crate::boxes::stsg::{
-    self, SubTrackSampleGroupBox as _, SubTrackSampleGroupBoxOwned, SubTrackSampleGroupBoxView,
+    self, SubTrackSampleGroupBox as _, SubTrackSampleGroupBoxOwned,
 };
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -54,54 +56,40 @@ impl SubTrackDefinitionChild {
     }
 }
 
-impl From<RawBox<'_>> for SubTrackDefinitionChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            stsg::BOX_TYPE => match SubTrackSampleGroupBoxView::new(raw.data()) {
-                Ok(v) => Self::Stsg(SubTrackSampleGroupBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for SubTrackDefinitionChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            stsg::BOX_TYPE => typed(iter, info, Self::Stsg),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&SubTrackDefinitionChild> for SubTrackDefinitionChild {
-    fn from(source: &SubTrackDefinitionChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing SubTrackDefinitionBox data.
 pub trait SubTrackDefinitionBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<SubTrackDefinitionChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw SubTrackDefinitionBox bytes.
 #[derive(Clone, Copy)]
 pub struct SubTrackDefinitionBoxView<'a> {
     data: &'a [u8],
-    header_size: usize,
+    size: u64,
 }
 
 impl<'a> SubTrackDefinitionBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
-        Ok(Self { data, header_size: header.header_size as usize })
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
+        Ok(Self { data, size: header.size })
     }
 
     /// Returns the underlying byte slice.
@@ -109,40 +97,21 @@ impl<'a> SubTrackDefinitionBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header_size..])
-    }
-
-    /// Returns an iterator over SubTrackSampleGroupBox children.
-    pub fn stsg_children(&self) -> impl Iterator<Item = SubTrackSampleGroupBoxView<'a>> {
-        self.children()
-            .filter_as::<SubTrackSampleGroupBoxView>()
-            .filter_map(Result::ok)
-    }
 }
 
 impl<'a> SubTrackDefinitionBox for SubTrackDefinitionBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
-        self.data.len() as u64
+        self.size
     }
 
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
-    }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
     }
 }
 
 impl std::fmt::Debug for SubTrackDefinitionBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SubTrackDefinitionBoxView")
-            .field("children_count", &self.children().count())
             .finish()
     }
 }
@@ -188,8 +157,6 @@ impl SubTrackDefinitionBoxOwned {
 }
 
 impl SubTrackDefinitionBox for SubTrackDefinitionBoxOwned {
-    type Child<'a> = &'a SubTrackDefinitionChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -197,26 +164,15 @@ impl SubTrackDefinitionBox for SubTrackDefinitionBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &SubTrackDefinitionChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: SubTrackDefinitionBox> From<&T> for SubTrackDefinitionBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(SubTrackDefinitionBoxView, SubTrackDefinitionBoxOwned);
 
 crate::boxes::container_box!(SubTrackDefinitionBoxView);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::boxes::stsg::SubTrackSampleGroupBox;
     use mp4ra_rust::FourCC;
 
     fn make_strd() -> Vec<u8> {
@@ -261,15 +217,14 @@ mod tests {
     #[test]
     fn parse_empty_strd() {
         let data = make_strd();
-        let view = SubTrackDefinitionBoxView::new(&data).unwrap();
-        assert_eq!(view.children().count(), 0);
+        SubTrackDefinitionBoxView::new(&data).unwrap();
     }
 
     #[test]
     fn roundtrip() {
         let data = make_strd();
         let view = SubTrackDefinitionBoxView::new(&data).unwrap();
-        let owned = SubTrackDefinitionBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<SubTrackDefinitionBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();
@@ -283,9 +238,8 @@ mod tests {
         let data = make_strd_with_children(&[&stsg]);
 
         let view = SubTrackDefinitionBoxView::new(&data).unwrap();
-        assert_eq!(view.stsg_children().count(), 1);
 
-        let owned = SubTrackDefinitionBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<SubTrackDefinitionBoxOwned>(view.as_bytes());
         assert_eq!(owned.stsg_children().count(), 1);
         assert_eq!(
             owned.stsg_children().next().unwrap().grouping_type,
@@ -304,7 +258,7 @@ mod tests {
         let data = make_strd_with_children(&[&stsg, &unknown]);
 
         let view = SubTrackDefinitionBoxView::new(&data).unwrap();
-        let owned = SubTrackDefinitionBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<SubTrackDefinitionBoxOwned>(view.as_bytes());
 
         // Known child parsed
         assert_eq!(owned.stsg_children().count(), 1);
@@ -318,16 +272,15 @@ mod tests {
     }
 
     #[test]
-    fn view_convenience_methods() {
+    fn lookup_finds_child_after_others() {
         let stsg = make_stsg_bytes();
         let unknown = make_unknown_box();
         let data = make_strd_with_children(&[&unknown, &stsg]);
 
-        let view = SubTrackDefinitionBoxView::new(&data).unwrap();
-        // stsg_children filters to only stsg boxes
-        let stsg_views: Vec<_> = view.stsg_children().collect();
-        assert_eq!(stsg_views.len(), 1);
-        assert_eq!(stsg_views[0].grouping_type(), FourCC(*b"roll"));
+        let owned = crate::build::build_bytes::<SubTrackDefinitionBoxOwned>(&data);
+        let stsg: Vec<_> = owned.stsg_children().collect();
+        assert_eq!(stsg.len(), 1);
+        assert_eq!(stsg[0].grouping_type, FourCC(*b"roll"));
     }
 
     #[test]
@@ -337,7 +290,7 @@ mod tests {
         let data = make_strd_with_children(&[&stsg, &unknown]);
 
         let view = SubTrackDefinitionBoxView::new(&data).unwrap();
-        let owned = SubTrackDefinitionBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<SubTrackDefinitionBoxOwned>(view.as_bytes());
 
         assert_eq!(ChildBox::box_type(&owned.children[0]), BoxCode::STSG);
         assert_eq!(

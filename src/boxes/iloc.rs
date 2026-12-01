@@ -42,7 +42,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -295,7 +295,7 @@ impl<'a> ItemLocationBoxView<'a> {
         // Parse sizes byte
         let item_count_field_size: usize = if version < 2 { 2 } else { 4 };
         let min_payload = 2 + item_count_field_size;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, min_payload)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, min_payload, SizeCheck::Exact)?;
 
         let sizes_offset = fullbox_offset + 4;
         let sizes1 = data[sizes_offset];
@@ -723,7 +723,7 @@ impl TryFrom<&ItemLocationBoxView<'_>> for ItemLocationBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(ItemLocationBoxView);
+crate::boxes::leaf_box!(ItemLocationBoxView, ItemLocationBoxOwned);
 
 #[cfg(test)]
 mod tests {

@@ -7,21 +7,23 @@
 //! }
 //! ```
 
-use crate::boxes::dimm::{self, ImmediateDataSizeBox as _, ImmediateDataSizeBoxOwned, ImmediateDataSizeBoxView};
-use crate::boxes::dmed::{self, MediaDurationBox as _, MediaDurationBoxOwned, MediaDurationBoxView};
-use crate::boxes::drep::{self, RepeatedDataSizeBox as _, RepeatedDataSizeBoxOwned, RepeatedDataSizeBoxView};
-use crate::boxes::maxr::{self, MaxDataRateBox as _, MaxDataRateBoxOwned, MaxDataRateBoxView};
-use crate::boxes::npck::{self, NumPacketsBox as _, NumPacketsBoxOwned, NumPacketsBoxView};
-use crate::boxes::nump::{self, NumRTPPacketsBox as _, NumRTPPacketsBoxOwned, NumRTPPacketsBoxView};
-use crate::boxes::pmax::{self, LargestPacketSizeBox as _, LargestPacketSizeBoxOwned, LargestPacketSizeBoxView};
-use crate::boxes::tmax::{self, LargestRelativeTimeBox as _, LargestRelativeTimeBoxOwned, LargestRelativeTimeBoxView};
-use crate::boxes::tmin::{self, SmallestRelativeTimeBox as _, SmallestRelativeTimeBoxOwned, SmallestRelativeTimeBoxView};
-use crate::boxes::totl::{self, TotalMediaBytesBox as _, TotalMediaBytesBoxOwned, TotalMediaBytesBoxView};
-use crate::boxes::tpyl::{self, TotalRTPBytesBox as _, TotalRTPBytesBoxOwned, TotalRTPBytesBoxView};
-use crate::boxes::trpy::{self, TotalRTPBytesWithHeaderBox as _, TotalRTPBytesWithHeaderBoxOwned, TotalRTPBytesWithHeaderBoxView};
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::boxes::dimm::{self, ImmediateDataSizeBox as _, ImmediateDataSizeBoxOwned};
+use crate::boxes::dmed::{self, MediaDurationBox as _, MediaDurationBoxOwned};
+use crate::boxes::drep::{self, RepeatedDataSizeBox as _, RepeatedDataSizeBoxOwned};
+use crate::boxes::maxr::{self, MaxDataRateBox as _, MaxDataRateBoxOwned};
+use crate::boxes::npck::{self, NumPacketsBox as _, NumPacketsBoxOwned};
+use crate::boxes::nump::{self, NumRTPPacketsBox as _, NumRTPPacketsBoxOwned};
+use crate::boxes::pmax::{self, LargestPacketSizeBox as _, LargestPacketSizeBoxOwned};
+use crate::boxes::tmax::{self, LargestRelativeTimeBox as _, LargestRelativeTimeBoxOwned};
+use crate::boxes::tmin::{self, SmallestRelativeTimeBox as _, SmallestRelativeTimeBoxOwned};
+use crate::boxes::totl::{self, TotalMediaBytesBox as _, TotalMediaBytesBoxOwned};
+use crate::boxes::tpyl::{self, TotalRTPBytesBox as _, TotalRTPBytesBoxOwned};
+use crate::boxes::trpy::{self, TotalRTPBytesWithHeaderBox as _, TotalRTPBytesWithHeaderBoxOwned};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -118,98 +120,51 @@ impl HintInfoChild {
     }
 }
 
-impl From<RawBox<'_>> for HintInfoChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            totl::BOX_TYPE => match TotalMediaBytesBoxView::new(raw.data()) {
-                Ok(v) => Self::Totl(TotalMediaBytesBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            nump::BOX_TYPE => match NumRTPPacketsBoxView::new(raw.data()) {
-                Ok(v) => Self::Nump(NumRTPPacketsBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            npck::BOX_TYPE => match NumPacketsBoxView::new(raw.data()) {
-                Ok(v) => Self::Npck(NumPacketsBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            tpyl::BOX_TYPE => match TotalRTPBytesBoxView::new(raw.data()) {
-                Ok(v) => Self::Tpyl(TotalRTPBytesBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            trpy::BOX_TYPE => match TotalRTPBytesWithHeaderBoxView::new(raw.data()) {
-                Ok(v) => Self::Trpy(TotalRTPBytesWithHeaderBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            maxr::BOX_TYPE => match MaxDataRateBoxView::new(raw.data()) {
-                Ok(v) => Self::Maxr(MaxDataRateBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            dmed::BOX_TYPE => match MediaDurationBoxView::new(raw.data()) {
-                Ok(v) => Self::Dmed(MediaDurationBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            dimm::BOX_TYPE => match ImmediateDataSizeBoxView::new(raw.data()) {
-                Ok(v) => Self::Dimm(ImmediateDataSizeBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            drep::BOX_TYPE => match RepeatedDataSizeBoxView::new(raw.data()) {
-                Ok(v) => Self::Drep(RepeatedDataSizeBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            tmin::BOX_TYPE => match SmallestRelativeTimeBoxView::new(raw.data()) {
-                Ok(v) => Self::Tmin(SmallestRelativeTimeBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            tmax::BOX_TYPE => match LargestRelativeTimeBoxView::new(raw.data()) {
-                Ok(v) => Self::Tmax(LargestRelativeTimeBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            pmax::BOX_TYPE => match LargestPacketSizeBoxView::new(raw.data()) {
-                Ok(v) => Self::Pmax(LargestPacketSizeBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for HintInfoChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            totl::BOX_TYPE => typed(iter, info, Self::Totl),
+            nump::BOX_TYPE => typed(iter, info, Self::Nump),
+            npck::BOX_TYPE => typed(iter, info, Self::Npck),
+            tpyl::BOX_TYPE => typed(iter, info, Self::Tpyl),
+            trpy::BOX_TYPE => typed(iter, info, Self::Trpy),
+            maxr::BOX_TYPE => typed(iter, info, Self::Maxr),
+            dmed::BOX_TYPE => typed(iter, info, Self::Dmed),
+            dimm::BOX_TYPE => typed(iter, info, Self::Dimm),
+            drep::BOX_TYPE => typed(iter, info, Self::Drep),
+            tmin::BOX_TYPE => typed(iter, info, Self::Tmin),
+            tmax::BOX_TYPE => typed(iter, info, Self::Tmax),
+            pmax::BOX_TYPE => typed(iter, info, Self::Pmax),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&HintInfoChild> for HintInfoChild {
-    fn from(source: &HintInfoChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing HintInfoBox data.
 pub trait HintInfoBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<HintInfoChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw HintInfoBox bytes.
 #[derive(Clone, Copy)]
 pub struct HintInfoBoxView<'a> {
     data: &'a [u8],
-    header_size: usize,
+    size: u64,
 }
 
 impl<'a> HintInfoBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
-        Ok(Self { data, header_size: header.header_size as usize })
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
+        Ok(Self { data, size: header.size })
     }
 
     /// Returns the underlying byte slice.
@@ -217,117 +172,21 @@ impl<'a> HintInfoBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header_size..])
-    }
-
-    /// Returns the TotalMediaBytesBox child, if present.
-    pub fn totl(&self) -> Option<TotalMediaBytesBoxView<'a>> {
-        self.children()
-            .find_as::<TotalMediaBytesBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the NumRTPPacketsBox child, if present.
-    pub fn nump(&self) -> Option<NumRTPPacketsBoxView<'a>> {
-        self.children()
-            .find_as::<NumRTPPacketsBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the NumPacketsBox child, if present.
-    pub fn npck(&self) -> Option<NumPacketsBoxView<'a>> {
-        self.children()
-            .find_as::<NumPacketsBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the TotalRTPBytesBox child, if present.
-    pub fn tpyl(&self) -> Option<TotalRTPBytesBoxView<'a>> {
-        self.children()
-            .find_as::<TotalRTPBytesBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the TotalRTPBytesWithHeaderBox child, if present.
-    pub fn trpy(&self) -> Option<TotalRTPBytesWithHeaderBoxView<'a>> {
-        self.children()
-            .find_as::<TotalRTPBytesWithHeaderBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the MaxDataRateBox child, if present.
-    pub fn maxr(&self) -> Option<MaxDataRateBoxView<'a>> {
-        self.children()
-            .find_as::<MaxDataRateBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the MediaDurationBox child, if present.
-    pub fn dmed(&self) -> Option<MediaDurationBoxView<'a>> {
-        self.children()
-            .find_as::<MediaDurationBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the ImmediateDataSizeBox child, if present.
-    pub fn dimm(&self) -> Option<ImmediateDataSizeBoxView<'a>> {
-        self.children()
-            .find_as::<ImmediateDataSizeBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the RepeatedDataSizeBox child, if present.
-    pub fn drep(&self) -> Option<RepeatedDataSizeBoxView<'a>> {
-        self.children()
-            .find_as::<RepeatedDataSizeBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the SmallestRelativeTimeBox child, if present.
-    pub fn tmin(&self) -> Option<SmallestRelativeTimeBoxView<'a>> {
-        self.children()
-            .find_as::<SmallestRelativeTimeBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the LargestRelativeTimeBox child, if present.
-    pub fn tmax(&self) -> Option<LargestRelativeTimeBoxView<'a>> {
-        self.children()
-            .find_as::<LargestRelativeTimeBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the LargestPacketSizeBox child, if present.
-    pub fn pmax(&self) -> Option<LargestPacketSizeBoxView<'a>> {
-        self.children()
-            .find_as::<LargestPacketSizeBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> HintInfoBox for HintInfoBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
-        self.data.len() as u64
+        self.size
     }
 
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
-    }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
     }
 }
 
 impl std::fmt::Debug for HintInfoBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HintInfoBoxView")
-            .field("children_count", &self.children().count())
             .finish()
     }
 }
@@ -461,8 +320,6 @@ impl HintInfoBoxOwned {
 }
 
 impl HintInfoBox for HintInfoBoxOwned {
-    type Child<'a> = &'a HintInfoChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -470,27 +327,15 @@ impl HintInfoBox for HintInfoBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &HintInfoChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: HintInfoBox> From<&T> for HintInfoBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(HintInfoBoxView, HintInfoBoxOwned);
 
 crate::boxes::container_box!(HintInfoBoxView);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::boxes::totl::TotalMediaBytesBox;
-    use crate::boxes::maxr::MaxDataRateBox;
 
     fn make_hinf() -> Vec<u8> {
         let mut data = Vec::new();
@@ -539,15 +384,14 @@ mod tests {
     #[test]
     fn parse_empty_hinf() {
         let data = make_hinf();
-        let view = HintInfoBoxView::new(&data).unwrap();
-        assert_eq!(view.children().count(), 0);
+        HintInfoBoxView::new(&data).unwrap();
     }
 
     #[test]
     fn roundtrip() {
         let data = make_hinf();
         let view = HintInfoBoxView::new(&data).unwrap();
-        let owned = HintInfoBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<HintInfoBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();
@@ -562,12 +406,8 @@ mod tests {
         let data = make_hinf_with_children(&[&totl, &maxr]);
 
         let view = HintInfoBoxView::new(&data).unwrap();
-        assert!(view.totl().is_some());
-        assert_eq!(view.totl().unwrap().total_bytes(), 5000);
-        assert!(view.maxr().is_some());
-        assert_eq!(view.maxr().unwrap().period(), 1000);
 
-        let owned = HintInfoBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<HintInfoBoxOwned>(view.as_bytes());
         assert!(owned.totl().is_some());
         assert_eq!(owned.totl().unwrap().total_bytes, 5000);
         assert!(owned.maxr().is_some());
@@ -586,7 +426,7 @@ mod tests {
         let data = make_hinf_with_children(&[&totl, &unknown]);
 
         let view = HintInfoBoxView::new(&data).unwrap();
-        let owned = HintInfoBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<HintInfoBoxOwned>(view.as_bytes());
 
         // Known child parsed
         assert!(owned.totl().is_some());
@@ -600,17 +440,14 @@ mod tests {
     }
 
     #[test]
-    fn view_convenience_methods() {
+    fn lookup_finds_child_after_others() {
         let totl = make_totl_bytes();
         let unknown = make_unknown_box();
         let data = make_hinf_with_children(&[&unknown, &totl]);
 
-        let view = HintInfoBoxView::new(&data).unwrap();
-        // totl finds the totl box even after an unknown box
-        assert!(view.totl().is_some());
-        assert_eq!(view.totl().unwrap().total_bytes(), 5000);
-        // nump is not present
-        assert!(view.nump().is_none());
+        let owned = crate::build::build_bytes::<HintInfoBoxOwned>(&data);
+        assert_eq!(owned.totl().unwrap().total_bytes, 5000);
+        assert!(owned.nump().is_none());
     }
 
     #[test]
@@ -620,7 +457,7 @@ mod tests {
         let data = make_hinf_with_children(&[&totl, &unknown]);
 
         let view = HintInfoBoxView::new(&data).unwrap();
-        let owned = HintInfoBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<HintInfoBoxOwned>(view.as_bytes());
 
         assert_eq!(ChildBox::box_type(&owned.children[0]), BoxCode::new(*b"totl"));
         assert_eq!(

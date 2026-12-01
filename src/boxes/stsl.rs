@@ -14,7 +14,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -62,7 +62,7 @@ impl<'a> SampleScaleBoxView<'a> {
         let header = FullBoxHeader::parse(data, data.len())?;
         // reserved(7) + constraint_flag(1) packed in one byte, then
         // scale_method(1), display_center_x(2) and display_center_y(2).
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 6)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 6, SizeCheck::Exact)?;
         Ok(Self { data, fullbox_offset })
     }
 
@@ -207,7 +207,7 @@ impl<T: SampleScaleBox> From<&T> for SampleScaleBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(SampleScaleBoxView);
+crate::boxes::leaf_box!(SampleScaleBoxView, SampleScaleBoxOwned);
 
 #[cfg(test)]
 mod tests {

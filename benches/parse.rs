@@ -1,7 +1,8 @@
 //! Criterion benchmark for parsing a synthetic ISOBMFF file.
 //!
 //! Constructs a realistic non-fragmented MP4 file using this crate's owned types,
-//! then benchmarks parsing via the zero-copy view types and BoxIterator.
+//! then benchmarks walking it with `SliceBoxIterator` and parsing each box with the
+//! zero-copy view types.
 
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
 
@@ -49,25 +50,18 @@ use isobmff_syntax::boxes::traf::TrackFragmentBoxOwned;
 use isobmff_syntax::boxes::trun::{TrackRunBoxOwned, TrackRunSample};
 // View types for parsing
 use isobmff_syntax::boxes::ctts::CompositionTimeToSampleBoxView;
-use isobmff_syntax::boxes::edts::EditBoxView;
 use isobmff_syntax::boxes::elst::EditListBoxView;
 use isobmff_syntax::boxes::ftyp::FileTypeBoxView;
 use isobmff_syntax::boxes::hdlr::HandlerReferenceBoxView;
 use isobmff_syntax::boxes::mdhd::MediaHeaderBoxView;
-use isobmff_syntax::boxes::mdia::MediaBoxView;
-use isobmff_syntax::boxes::minf::MediaInformationBoxView;
-use isobmff_syntax::boxes::moof::MovieFragmentBoxView;
-use isobmff_syntax::boxes::moov::MovieBoxView;
 use isobmff_syntax::boxes::mvhd::MovieHeaderBoxView;
 use isobmff_syntax::boxes::saio::SampleAuxiliaryInformationOffsetsBoxView;
 use isobmff_syntax::boxes::saiz::SampleAuxiliaryInformationSizesBoxView;
 use isobmff_syntax::boxes::sbgp::SampleToGroupBoxView;
 use isobmff_syntax::boxes::sdtp::SampleDependencyTypeBoxView;
-use isobmff_syntax::boxes::mfra::MovieFragmentRandomAccessBoxView;
 use isobmff_syntax::boxes::senc::SampleEncryptionBoxView;
 use isobmff_syntax::boxes::sidx::SegmentIndexBoxView;
 use isobmff_syntax::boxes::tfra::TrackFragmentRandomAccessBoxView;
-use isobmff_syntax::boxes::stbl::SampleTableBoxView;
 use isobmff_syntax::boxes::stco::ChunkOffsetBoxView;
 use isobmff_syntax::boxes::stsc::SampleToChunkBoxView;
 use isobmff_syntax::boxes::stsd::SampleDescriptionBoxView;
@@ -77,8 +71,6 @@ use isobmff_syntax::boxes::stts::TimeToSampleBoxView;
 use isobmff_syntax::boxes::tfdt::TrackFragmentBaseMediaDecodeTimeBoxView;
 use isobmff_syntax::boxes::tfhd::TrackFragmentHeaderBoxView;
 use isobmff_syntax::boxes::tkhd::TrackHeaderBoxView;
-use isobmff_syntax::boxes::traf::TrackFragmentBoxView;
-use isobmff_syntax::boxes::trak::TrackBoxView;
 use isobmff_syntax::boxes::trun::TrackRunBoxView;
 // Traits needed for method access on views returned by dispatch_box!
 use isobmff_syntax::boxes::{
@@ -94,7 +86,7 @@ use isobmff_syntax::boxes::{
 };
 
 use isobmff_syntax::{
-    BoxCode, BoxIterator, BrandCode, FixedPoint16_16, FixedPoint8_8, IsoLanguageCode, Matrix,
+    BoxCode, BrandCode, SliceBoxIterator, FixedPoint16_16, FixedPoint8_8, IsoLanguageCode, Matrix,
     UFixedPoint16_16, dispatch_box,
 };
 
@@ -479,153 +471,160 @@ fn build_synthetic_mp4() -> Vec<u8> {
 // Parsing benchmark: iterate every box and decode all entry-heavy tables
 // ---------------------------------------------------------------------------
 
-/// Full parse: iterate top-level boxes, descend into moov, parse every
-/// metadata box including iterating all sample-table entries.
+/// Running totals, so the parse cannot be optimised away.
+#[derive(Default)]
+struct Totals {
+    samples: u64,
+    sync: u64,
+    chunks: u64,
+}
+
+/// A box found by [`walk`]: its type, from the iterator, and its bytes.
+///
+/// `dispatch_box!` needs only these two, so this saves parsing the header
+/// again into a `RawBox`.
+struct Loaded<'a> {
+    box_type: BoxCode,
+    data: &'a [u8],
+}
+
+impl<'a> Loaded<'a> {
+    fn box_type(&self) -> BoxCode {
+        self.box_type
+    }
+
+    fn data(&self) -> &'a [u8] {
+        self.data
+    }
+}
+
+/// What to do with each box found by [`walk`].
+struct Visitor {
+    /// Containers to descend into.
+    containers: &'static [BoxCode],
+    /// Called for every other box.
+    visit: fn(&Loaded<'_>, &mut Totals),
+}
+
+/// Walks the boxes in the current scope of `iter`, descending into the
+/// containers `visitor` names and passing every other box to it.
+fn walk(iter: &mut SliceBoxIterator<'_>, totals: &mut Totals, visitor: &Visitor) {
+    while let Some(info) = iter.next_info().unwrap() {
+        if visitor.containers.contains(&info.box_type) && iter.enter(&info).unwrap() {
+            walk(iter, totals, visitor);
+            iter.exit_container();
+        } else {
+            let loaded = Loaded { box_type: info.box_type, data: iter.load_box(&info) };
+            (visitor.visit)(&loaded, totals);
+        }
+    }
+}
+
+fn parse(data: &[u8], visitor: &Visitor) {
+    let mut totals = Totals::default();
+    walk(&mut SliceBoxIterator::new(data), &mut totals, visitor);
+    black_box(totals.samples);
+    black_box(totals.sync);
+    black_box(totals.chunks);
+}
+
+/// Full parse: descend into moov, parse every metadata box including
+/// iterating all sample-table entries.
 fn full_parse(data: &[u8]) {
-    let mut total_samples: u64 = 0;
-    let mut total_sync: u64 = 0;
-    let mut total_chunks: u64 = 0;
-
-    for top in BoxIterator::new(data) {
-        dispatch_box!(&top, {
-            FileTypeBoxView(ftyp) => {
-                black_box(ftyp.major_brand());
-                black_box(ftyp.minor_version());
-                for i in 0..ftyp.compatible_brands_count() {
-                    black_box(ftyp.compatible_brand(i));
-                }
-            },
-            MovieBoxView(moov) => {
-                for child in moov.children() {
-                    dispatch_box!(&child, {
-                        MovieHeaderBoxView(mvhd) => {
-                            black_box(mvhd.timescale());
-                            black_box(mvhd.duration());
-                            black_box(mvhd.rate());
-                            black_box(mvhd.matrix());
-                            black_box(mvhd.next_track_id());
-                        },
-                        TrackBoxView(_trak) => {
-                            parse_trak(child.data(), &mut total_samples, &mut total_sync, &mut total_chunks);
-                        },
-                        _ => {},
-                        Err(_) => {},
-                    });
-                }
-            },
-            _ => {},
-            Err(_) => {},
-        });
-    }
-
-    black_box(total_samples);
-    black_box(total_sync);
-    black_box(total_chunks);
+    parse(
+        data,
+        &Visitor {
+            containers: &[
+                BoxCode::MOOV,
+                BoxCode::TRAK,
+                BoxCode::EDTS,
+                BoxCode::MDIA,
+                BoxCode::MINF,
+                BoxCode::STBL,
+            ],
+            visit: visit_movie_box,
+        },
+    );
 }
 
-fn parse_trak(data: &[u8], total_samples: &mut u64, total_sync: &mut u64, total_chunks: &mut u64) {
-    for child in BoxIterator::new(&data[8..]) {
-        dispatch_box!(&child, {
-            TrackHeaderBoxView(tkhd) => {
-                black_box(tkhd.track_id());
-                black_box(tkhd.duration());
-                black_box(tkhd.width());
-                black_box(tkhd.height());
-                black_box(tkhd.matrix());
-            },
-            EditBoxView(edts) => {
-                for edts_child in edts.children() {
-                    dispatch_box!(&edts_child, {
-                        EditListBoxView(elst) => {
-                            for entry in elst.entries() {
-                                black_box(entry);
-                            }
-                        },
-                        _ => {},
-                        Err(_) => {},
-                    });
-                }
-            },
-            MediaBoxView(mdia) => {
-                for mdia_child in mdia.children() {
-                    dispatch_box!(&mdia_child, {
-                        MediaHeaderBoxView(mdhd) => {
-                            black_box(mdhd.timescale());
-                            black_box(mdhd.duration());
-                            black_box(mdhd.language());
-                        },
-                        HandlerReferenceBoxView(hdlr) => {
-                            black_box(hdlr.handler_type());
-                            black_box(hdlr.name());
-                        },
-                        MediaInformationBoxView(minf) => {
-                            for minf_child in minf.children() {
-                                dispatch_box!(&minf_child, {
-                                    SampleTableBoxView(_stbl) => {
-                                        parse_stbl(minf_child.data(), total_samples, total_sync, total_chunks);
-                                    },
-                                    _ => {},
-                                    Err(_) => {},
-                                });
-                            }
-                        },
-                        _ => {},
-                        Err(_) => {},
-                    });
-                }
-            },
-            _ => {},
-            Err(_) => {},
-        });
-    }
-}
-
-fn parse_stbl(data: &[u8], total_samples: &mut u64, total_sync: &mut u64, total_chunks: &mut u64) {
-    for child in BoxIterator::new(&data[8..]) {
-        dispatch_box!(&child, {
-            SampleDescriptionBoxView(stsd) => {
-                black_box(stsd.entry_count());
-                for entry in stsd.entries() {
-                    black_box(entry.box_type());
-                }
-            },
-            TimeToSampleBoxView(stts) => {
-                for entry in stts.entries() {
-                    *total_samples += entry.sample_count as u64;
-                    black_box(entry.sample_delta);
-                }
-            },
-            CompositionTimeToSampleBoxView(ctts) => {
-                for entry in ctts.entries() {
-                    black_box(entry.sample_offset);
-                }
-            },
-            SyncSampleBoxView(stss) => {
-                for entry in stss.entries() {
-                    *total_sync += 1;
-                    black_box(entry);
-                }
-            },
-            SampleToChunkBoxView(stsc) => {
-                for entry in stsc.entries() {
-                    black_box(entry);
-                }
-            },
-            SampleSizeBoxView(stsz) => {
-                for size in stsz.entries() {
-                    black_box(size);
-                }
-            },
-            ChunkOffsetBoxView(stco) => {
-                for offset in stco.entries() {
-                    *total_chunks += 1;
-                    black_box(offset);
-                }
-            },
-            _ => {},
-            Err(_) => {},
-        });
-    }
+fn visit_movie_box(raw: &Loaded<'_>, totals: &mut Totals) {
+    dispatch_box!(raw, {
+        FileTypeBoxView(ftyp) => {
+            black_box(ftyp.major_brand());
+            black_box(ftyp.minor_version());
+            for i in 0..ftyp.compatible_brands_count() {
+                black_box(ftyp.compatible_brand(i));
+            }
+        },
+        MovieHeaderBoxView(mvhd) => {
+            black_box(mvhd.timescale());
+            black_box(mvhd.duration());
+            black_box(mvhd.rate());
+            black_box(mvhd.matrix());
+            black_box(mvhd.next_track_id());
+        },
+        TrackHeaderBoxView(tkhd) => {
+            black_box(tkhd.track_id());
+            black_box(tkhd.duration());
+            black_box(tkhd.width());
+            black_box(tkhd.height());
+            black_box(tkhd.matrix());
+        },
+        EditListBoxView(elst) => {
+            for entry in elst.entries() {
+                black_box(entry);
+            }
+        },
+        MediaHeaderBoxView(mdhd) => {
+            black_box(mdhd.timescale());
+            black_box(mdhd.duration());
+            black_box(mdhd.language());
+        },
+        HandlerReferenceBoxView(hdlr) => {
+            black_box(hdlr.handler_type());
+            black_box(hdlr.name());
+        },
+        SampleDescriptionBoxView(stsd) => {
+            black_box(stsd.entry_count());
+        },
+        TimeToSampleBoxView(stts) => {
+            for entry in stts.entries() {
+                totals.samples += entry.sample_count as u64;
+                black_box(entry.sample_delta);
+            }
+        },
+        CompositionTimeToSampleBoxView(ctts) => {
+            for entry in ctts.entries() {
+                black_box(entry.sample_offset);
+            }
+        },
+        SyncSampleBoxView(stss) => {
+            for entry in stss.entries() {
+                totals.sync += 1;
+                black_box(entry);
+            }
+        },
+        SampleToChunkBoxView(stsc) => {
+            for entry in stsc.entries() {
+                black_box(entry);
+            }
+        },
+        SampleSizeBoxView(stsz) => {
+            for size in stsz.entries() {
+                black_box(size);
+            }
+        },
+        ChunkOffsetBoxView(stco) => {
+            for offset in stco.entries() {
+                totals.chunks += 1;
+                black_box(offset);
+            }
+        },
+        _ => {
+            black_box(raw.box_type());
+        },
+        Err(_) => {},
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -832,97 +831,75 @@ fn build_fragmented_mp4() -> Vec<u8> {
 // ---------------------------------------------------------------------------
 
 fn parse_fragmented(data: &[u8]) {
-    let mut total_samples: u64 = 0;
-
-    for top in BoxIterator::new(data) {
-        dispatch_box!(&top, {
-            SegmentIndexBoxView(sidx) => {
-                black_box(sidx.reference_id());
-                black_box(sidx.timescale());
-                black_box(sidx.earliest_presentation_time());
-                for r in sidx.references() {
-                    black_box(r);
-                }
-            },
-            MovieFragmentBoxView(moof) => {
-                for child in moof.children() {
-                    dispatch_box!(&child, {
-                        TrackFragmentBoxView(traf) => {
-                            parse_traf(child.data(), &mut total_samples);
-                        },
-                        _ => {},
-                        Err(_) => {},
-                    });
-                }
-            },
-            MovieFragmentRandomAccessBoxView(mfra) => {
-                for child in mfra.children() {
-                    dispatch_box!(&child, {
-                        TrackFragmentRandomAccessBoxView(tfra) => {
-                            black_box(tfra.track_id());
-                            for entry in tfra.entries() {
-                                black_box(entry);
-                            }
-                        },
-                        _ => {},
-                        Err(_) => {},
-                    });
-                }
-            },
-            _ => {},
-            Err(_) => {},
-        });
-    }
-
-    black_box(total_samples);
+    parse(
+        data,
+        &Visitor {
+            containers: &[BoxCode::MOOF, BoxCode::TRAF, BoxCode::MFRA],
+            visit: visit_fragment_box,
+        },
+    );
 }
 
-fn parse_traf(data: &[u8], total_samples: &mut u64) {
-    for child in BoxIterator::new(&data[8..]) {
-        dispatch_box!(&child, {
-            TrackFragmentHeaderBoxView(tfhd) => {
-                black_box(tfhd.track_id());
-                black_box(tfhd.default_sample_duration());
-                black_box(tfhd.default_sample_size());
-            },
-            TrackFragmentBaseMediaDecodeTimeBoxView(tfdt) => {
-                black_box(tfdt.base_media_decode_time());
-            },
-            TrackRunBoxView(trun) => {
-                for sample in trun.samples() {
-                    *total_samples += 1;
-                    black_box(sample);
-                }
-            },
-            SampleDependencyTypeBoxView(sdtp) => {
-                for flags in sdtp.all_sample_flags() {
-                    black_box(flags);
-                }
-            },
-            SampleToGroupBoxView(sbgp) => {
-                for entry in sbgp.entries() {
-                    black_box(entry);
-                }
-            },
-            SampleAuxiliaryInformationSizesBoxView(saiz) => {
-                for s in saiz.sample_info_sizes() {
-                    black_box(s);
-                }
-            },
-            SampleAuxiliaryInformationOffsetsBoxView(saio) => {
-                for o in saio.offsets() {
-                    black_box(o);
-                }
-            },
-            SampleEncryptionBoxView(senc) => {
-                for sample in senc.samples(8).flatten() {
-                    black_box(sample);
-                }
-            },
-            _ => {},
-            Err(_) => {},
-        });
-    }
+fn visit_fragment_box(raw: &Loaded<'_>, totals: &mut Totals) {
+    dispatch_box!(raw, {
+        SegmentIndexBoxView(sidx) => {
+            black_box(sidx.reference_id());
+            black_box(sidx.timescale());
+            black_box(sidx.earliest_presentation_time());
+            for r in sidx.references() {
+                black_box(r);
+            }
+        },
+        TrackFragmentRandomAccessBoxView(tfra) => {
+            black_box(tfra.track_id());
+            for entry in tfra.entries() {
+                black_box(entry);
+            }
+        },
+        TrackFragmentHeaderBoxView(tfhd) => {
+            black_box(tfhd.track_id());
+            black_box(tfhd.default_sample_duration());
+            black_box(tfhd.default_sample_size());
+        },
+        TrackFragmentBaseMediaDecodeTimeBoxView(tfdt) => {
+            black_box(tfdt.base_media_decode_time());
+        },
+        TrackRunBoxView(trun) => {
+            for sample in trun.samples() {
+                totals.samples += 1;
+                black_box(sample);
+            }
+        },
+        SampleDependencyTypeBoxView(sdtp) => {
+            for flags in sdtp.all_sample_flags() {
+                black_box(flags);
+            }
+        },
+        SampleToGroupBoxView(sbgp) => {
+            for entry in sbgp.entries() {
+                black_box(entry);
+            }
+        },
+        SampleAuxiliaryInformationSizesBoxView(saiz) => {
+            for s in saiz.sample_info_sizes() {
+                black_box(s);
+            }
+        },
+        SampleAuxiliaryInformationOffsetsBoxView(saio) => {
+            for o in saio.offsets() {
+                black_box(o);
+            }
+        },
+        SampleEncryptionBoxView(senc) => {
+            for sample in senc.samples(8).flatten() {
+                black_box(sample);
+            }
+        },
+        _ => {
+            black_box(raw.box_type());
+        },
+        Err(_) => {},
+    });
 }
 
 // ---------------------------------------------------------------------------

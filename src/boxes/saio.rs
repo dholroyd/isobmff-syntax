@@ -20,7 +20,7 @@
 //! ```
 
 use crate::error::{ParseError, validate_entry_count};
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::{BoxCode, FourCC};
 use std::io::{self, Write};
@@ -80,7 +80,7 @@ impl<'a> SampleAuxiliaryInformationOffsetsBoxView<'a> {
             offset_after_flags += 8;
         }
 
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, offset_after_flags + 4)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, offset_after_flags + 4, SizeCheck::Exact)?;
 
         let mut offset = fullbox_offset + 4 + offset_after_flags;
         let entry_count = BigEndian::read_u32(&data[offset..offset + 4]);
@@ -304,7 +304,7 @@ impl<T: SampleAuxiliaryInformationOffsetsBox> From<&T> for SampleAuxiliaryInform
     }
 }
 
-crate::boxes::leaf_box!(SampleAuxiliaryInformationOffsetsBoxView);
+crate::boxes::leaf_box!(SampleAuxiliaryInformationOffsetsBoxView, SampleAuxiliaryInformationOffsetsBoxOwned);
 
 #[cfg(test)]
 mod tests {

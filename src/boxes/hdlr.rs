@@ -12,7 +12,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use crate::types::NullTerminatedString;
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::{BoxCode, HandlerCode};
@@ -56,7 +56,7 @@ impl<'a> HandlerReferenceBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 21)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 21, SizeCheck::Exact)?;
 
         // Parse handler name.
         // ISOBMFF spec says utf8string (null-terminated). QuickTime legacy uses
@@ -259,7 +259,7 @@ impl<T: HandlerReferenceBox + ?Sized> From<&T> for HandlerReferenceBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(HandlerReferenceBoxView);
+crate::boxes::leaf_box!(HandlerReferenceBoxView, HandlerReferenceBoxOwned);
 
 #[cfg(test)]
 mod tests {

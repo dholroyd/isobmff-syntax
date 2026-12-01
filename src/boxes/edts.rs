@@ -7,10 +7,12 @@
 //! }
 //! ```
 
-use crate::boxes::elst::{self, EditListBox as _, EditListBoxOwned, EditListBoxView};
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::boxes::elst::{self, EditListBox as _, EditListBoxOwned};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -52,39 +54,25 @@ impl EditChild {
     }
 }
 
-impl From<RawBox<'_>> for EditChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            elst::BOX_TYPE => match EditListBoxView::new(raw.data()) {
-                Ok(v) => Self::Elst(EditListBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for EditChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            elst::BOX_TYPE => typed(iter, info, Self::Elst),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&EditChild> for EditChild {
-    fn from(source: &EditChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing EditBox data.
 pub trait EditBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<EditChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw EditBox bytes.
@@ -98,7 +86,7 @@ impl<'a> EditBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
         Ok(Self { data, header })
     }
 
@@ -107,24 +95,9 @@ impl<'a> EditBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    #[inline]
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header.header_size as usize..])
-    }
-
-    /// Returns the first EditListBox child, if present.
-    pub fn elst(&self) -> Option<EditListBoxView<'a>> {
-        self.children()
-            .find_as::<EditListBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> EditBox for EditBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
         self.header.size
     }
@@ -132,17 +105,12 @@ impl<'a> EditBox for EditBoxView<'a> {
     fn box_type(&self) -> BoxCode {
         self.header.box_type
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for EditBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EditBoxView")
             .field("box_size", &self.box_size())
-            .field("children_count", &self.children().count())
             .finish()
     }
 }
@@ -191,8 +159,6 @@ impl EditBoxOwned {
 }
 
 impl EditBox for EditBoxOwned {
-    type Child<'a> = &'a EditChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -200,19 +166,9 @@ impl EditBox for EditBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &EditChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: EditBox> From<&T> for EditBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(EditBoxView, EditBoxOwned);
 
 crate::boxes::container_box!(EditBoxView);
 
@@ -240,7 +196,7 @@ mod tests {
         data.extend_from_slice(&[0u8; 8]);
 
         let view = EditBoxView::new(&data).unwrap();
-        let owned = EditBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<EditBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

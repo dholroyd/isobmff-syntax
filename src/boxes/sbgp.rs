@@ -19,7 +19,7 @@
 
 use crate::entries::FixedSizeEntries;
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::{BoxCode, FourCC};
 use std::io::{self, Write};
@@ -88,7 +88,7 @@ impl<'a> SampleToGroupBoxView<'a> {
         let header = FullBoxHeader::parse(data, data.len())?;
         let version = header.version;
         let header_payload = if version >= 1 { 12 } else { 8 };
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, header_payload)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, header_payload, SizeCheck::Exact)?;
 
         let entry_count_offset = fullbox_offset + 4 + header_payload - 4;
         let entry_count = BigEndian::read_u32(&data[entry_count_offset..entry_count_offset + 4]);
@@ -279,7 +279,7 @@ impl<T: SampleToGroupBox> From<&T> for SampleToGroupBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(SampleToGroupBoxView);
+crate::boxes::leaf_box!(SampleToGroupBoxView, SampleToGroupBoxOwned);
 
 #[cfg(test)]
 mod tests {

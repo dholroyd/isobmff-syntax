@@ -14,7 +14,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -55,7 +55,7 @@ impl<'a> TierInfoBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, PAYLOAD_SIZE as usize)?;
+        header.validate(data, BOX_TYPE, PAYLOAD_SIZE as usize, SizeCheck::Exact)?;
         Ok(Self { data, header_size: header.header_size as usize })
     }
 
@@ -196,7 +196,7 @@ impl<T: TierInfoBox> From<&T> for TierInfoBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(TierInfoBoxView);
+crate::boxes::leaf_box!(TierInfoBoxView, TierInfoBoxOwned);
 
 #[cfg(test)]
 mod tests {

@@ -89,7 +89,7 @@ impl BoxHeader {
     ///
     /// Checks that:
     /// - The box type matches `expected_type`
-    /// - The declared size matches `data.len()`
+    /// - `data.len()` fits the declared size, as `size_check` requires
     /// - The buffer is large enough for `header_size + min_payload`
     ///
     /// # Errors
@@ -101,6 +101,7 @@ impl BoxHeader {
         data: &[u8],
         expected_type: BoxCode,
         min_payload: usize,
+        size_check: SizeCheck,
     ) -> Result<(), ParseError> {
         if self.box_type != expected_type {
             return Err(ParseError::InvalidBoxType {
@@ -109,7 +110,7 @@ impl BoxHeader {
             });
         }
 
-        if self.size != data.len() as u64 {
+        if size_check.rejects(self.size, data.len()) {
             return Err(ParseError::SizeMismatch {
                 declared: self.size,
                 actual: data.len(),
@@ -189,7 +190,7 @@ impl FullBoxHeader {
     ///
     /// Checks that:
     /// - The box type matches `expected_type`
-    /// - The declared size matches `data.len()`
+    /// - `data.len()` fits the declared size, as `size_check` requires
     /// - If `max_version` is `Some(n)`, the version is at most `n`
     /// - The buffer is large enough for the header + version/flags + `min_payload`
     ///
@@ -206,6 +207,7 @@ impl FullBoxHeader {
         expected_type: BoxCode,
         max_version: Option<u8>,
         min_payload: usize,
+        size_check: SizeCheck,
     ) -> Result<usize, ParseError> {
         if self.box_type() != expected_type {
             return Err(ParseError::InvalidBoxType {
@@ -214,7 +216,7 @@ impl FullBoxHeader {
             });
         }
 
-        if self.size() != data.len() as u64 {
+        if size_check.rejects(self.size(), data.len()) {
             return Err(ParseError::SizeMismatch {
                 declared: self.size(),
                 actual: data.len(),
@@ -338,9 +340,69 @@ pub fn write_fullbox_header<W: std::io::Write>(
     Ok(())
 }
 
+
+/// How [`BoxHeader::validate`] and [`FullBoxHeader::validate`] compare the
+/// length of the buffer with the box's declared size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SizeCheck {
+    /// The buffer holds the whole box: its length must equal the declared
+    /// size. Use this for boxes that are parsed from their whole payload.
+    Exact,
+    /// The buffer holds the start of the box, such as a container's fields
+    /// without its children, which are read separately. It may be shorter
+    /// than the declared size, though not longer.
+    Prefix,
+}
+
+impl SizeCheck {
+    /// Returns true if a buffer of `len` bytes is not allowed for a box
+    /// declared as `declared` bytes.
+    fn rejects(self, declared: u64, len: usize) -> bool {
+        let len = len as u64;
+        match self {
+            Self::Exact => len != declared,
+            Self::Prefix => len > declared,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validate_prefix_accepts_buffer_short_of_declared_size() {
+        // A `moov` declaring 32 bytes, given only its header.
+        let data = [0, 0, 0, 32, b'm', b'o', b'o', b'v'];
+        let header = BoxHeader::parse(&data, data.len()).unwrap();
+        assert!(header.validate(&data, BoxCode::MOOV, 0, SizeCheck::Prefix).is_ok());
+        assert!(matches!(
+            header.validate(&data, BoxCode::MOOV, 0, SizeCheck::Exact),
+            Err(ParseError::SizeMismatch { declared: 32, actual: 8 })
+        ));
+    }
+
+    #[test]
+    fn validate_prefix_rejects_buffer_past_declared_size() {
+        let data = [0, 0, 0, 8, b'm', b'o', b'o', b'v', 0];
+        let header = BoxHeader::parse(&data, data.len()).unwrap();
+        assert!(matches!(
+            header.validate(&data, BoxCode::MOOV, 0, SizeCheck::Prefix),
+            Err(ParseError::SizeMismatch { declared: 8, actual: 9 })
+        ));
+    }
+
+    #[test]
+    fn full_box_validate_prefix_still_requires_fields() {
+        // A `dref` declaring 100 bytes, cut off inside its entry count.
+        let data = [0, 0, 0, 100, b'd', b'r', b'e', b'f', 0, 0, 0, 0, 0, 0];
+        let header = FullBoxHeader::parse(&data, data.len()).unwrap();
+        assert!(matches!(
+            header.validate(&data, BoxCode::DREF, None, 4, SizeCheck::Prefix),
+            Err(ParseError::BufferTooShort { expected: 16, found: 14 })
+        ));
+        assert_eq!(header.validate(&data[..], BoxCode::DREF, None, 2, SizeCheck::Prefix).unwrap(), 8);
+    }
 
     #[test]
     fn parse_basic_header() {

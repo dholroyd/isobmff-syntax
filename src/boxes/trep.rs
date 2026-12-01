@@ -12,11 +12,13 @@
 //! ```
 
 use crate::boxes::cslg::{
-    self, CompositionToDecodeBox as _, CompositionToDecodeBoxOwned, CompositionToDecodeBoxView,
+    self, CompositionToDecodeBox as _, CompositionToDecodeBoxOwned,
 };
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildBox, BuildChild, build_children, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -59,31 +61,20 @@ impl TrackExtensionPropertiesChild {
     }
 }
 
-impl From<RawBox<'_>> for TrackExtensionPropertiesChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            cslg::BOX_TYPE => match CompositionToDecodeBoxView::new(raw.data()) {
-                Ok(v) => Self::Cslg(CompositionToDecodeBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for TrackExtensionPropertiesChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            cslg::BOX_TYPE => typed(iter, info, Self::Cslg),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&TrackExtensionPropertiesChild> for TrackExtensionPropertiesChild {
-    fn from(source: &TrackExtensionPropertiesChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing TrackExtensionPropertiesBox data.
 pub trait TrackExtensionPropertiesBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<TrackExtensionPropertiesChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
@@ -98,15 +89,13 @@ pub trait TrackExtensionPropertiesBox {
 
     /// Returns the track ID.
     fn track_id(&self) -> u32;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw TrackExtensionPropertiesBox bytes.
 #[derive(Clone, Copy)]
 pub struct TrackExtensionPropertiesBoxView<'a> {
     data: &'a [u8],
+    size: u64,
     fullbox_offset: usize,
 }
 
@@ -114,8 +103,8 @@ impl<'a> TrackExtensionPropertiesBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 4)?;
-        Ok(Self { data, fullbox_offset })
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 4, SizeCheck::Prefix)?;
+        Ok(Self { data, size: header.size(), fullbox_offset })
     }
 
     /// Returns the underlying byte slice.
@@ -123,25 +112,11 @@ impl<'a> TrackExtensionPropertiesBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.fullbox_offset + 4 + 4..])
-    }
-
-    /// Returns the first CompositionToDecodeBox child, if present.
-    pub fn cslg(&self) -> Option<CompositionToDecodeBoxView<'a>> {
-        self.children()
-            .find_as::<CompositionToDecodeBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> TrackExtensionPropertiesBox for TrackExtensionPropertiesBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
-        self.data.len() as u64
+        self.size
     }
 
     fn box_type(&self) -> BoxCode {
@@ -159,10 +134,6 @@ impl<'a> TrackExtensionPropertiesBox for TrackExtensionPropertiesBoxView<'a> {
     fn track_id(&self) -> u32 {
         BigEndian::read_u32(&self.data[self.fullbox_offset + 4..self.fullbox_offset + 8])
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for TrackExtensionPropertiesBoxView<'_> {
@@ -170,7 +141,6 @@ impl std::fmt::Debug for TrackExtensionPropertiesBoxView<'_> {
         f.debug_struct("TrackExtensionPropertiesBoxView")
             .field("box_size", &self.box_size())
             .field("track_id", &self.track_id())
-            .field("children_count", &self.children().count())
             .finish()
     }
 }
@@ -227,8 +197,6 @@ impl TrackExtensionPropertiesBoxOwned {
 }
 
 impl TrackExtensionPropertiesBox for TrackExtensionPropertiesBoxOwned {
-    type Child<'a> = &'a TrackExtensionPropertiesChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -248,23 +216,24 @@ impl TrackExtensionPropertiesBox for TrackExtensionPropertiesBoxOwned {
     fn track_id(&self) -> u32 {
         self.track_id
     }
+}
 
-    fn children(&self) -> impl Iterator<Item = &TrackExtensionPropertiesChild> {
-        self.children.iter()
+impl BuildBox for TrackExtensionPropertiesBoxOwned {
+    fn build(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        let view = TrackExtensionPropertiesBoxView::new(iter.load_box(info))?;
+        let children = build_children(iter, info)?;
+        Ok(Self {
+            flags: view.flags(),
+            track_id: view.track_id(),
+            children,
+        })
     }
 }
 
-impl<T: TrackExtensionPropertiesBox> From<&T> for TrackExtensionPropertiesBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            flags: source.flags(),
-            track_id: source.track_id(),
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
-
-crate::boxes::container_box!(TrackExtensionPropertiesBoxView);
+crate::boxes::container_box!(TrackExtensionPropertiesBoxView, 8);
 
 #[cfg(test)]
 mod tests {
@@ -287,14 +256,13 @@ mod tests {
         let view = TrackExtensionPropertiesBoxView::new(&data).unwrap();
         assert_eq!(view.box_size(), 16);
         assert_eq!(view.track_id(), 1);
-        assert_eq!(view.children().count(), 0);
     }
 
     #[test]
     fn roundtrip() {
         let data = make_trep(2);
         let view = TrackExtensionPropertiesBoxView::new(&data).unwrap();
-        let owned = TrackExtensionPropertiesBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<TrackExtensionPropertiesBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

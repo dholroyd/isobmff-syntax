@@ -15,7 +15,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -61,7 +61,7 @@ impl<'a> StereoVideoBoxView<'a> {
         // reserved(30) + single_view_allowed(2) packed in one u32, then
         // stereo_scheme(4) and the length(4) of the stereo_indication_type that
         // follows it.
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 12)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 12, SizeCheck::Exact)?;
         Ok(Self { data, fullbox_offset })
     }
 
@@ -208,7 +208,7 @@ impl<T: StereoVideoBox> From<&T> for StereoVideoBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(StereoVideoBoxView);
+crate::boxes::leaf_box!(StereoVideoBoxView, StereoVideoBoxOwned);
 
 #[cfg(test)]
 mod tests {

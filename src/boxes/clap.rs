@@ -16,7 +16,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -68,7 +68,7 @@ impl<'a> CleanApertureBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 32)?;
+        header.validate(data, BOX_TYPE, 32, SizeCheck::Exact)?;
         Ok(Self { data, header_size: header.header_size as usize })
     }
 
@@ -258,7 +258,7 @@ impl<T: CleanApertureBox> From<&T> for CleanApertureBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(CleanApertureBoxView);
+crate::boxes::leaf_box!(CleanApertureBoxView, CleanApertureBoxOwned);
 
 #[cfg(test)]
 mod tests {

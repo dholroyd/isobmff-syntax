@@ -8,18 +8,20 @@
 //! ```
 
 use crate::boxes::elng::{
-    self, ExtendedLanguageTagBox as _, ExtendedLanguageTagBoxOwned, ExtendedLanguageTagBoxView,
+    self, ExtendedLanguageTagBox as _, ExtendedLanguageTagBoxOwned,
 };
 use crate::boxes::hdlr::{
-    self, HandlerReferenceBox as _, HandlerReferenceBoxOwned, HandlerReferenceBoxView,
+    self, HandlerReferenceBox as _, HandlerReferenceBoxOwned,
 };
-use crate::boxes::mdhd::{self, MediaHeaderBox as _, MediaHeaderBoxOwned, MediaHeaderBoxView};
+use crate::boxes::mdhd::{self, MediaHeaderBox as _, MediaHeaderBoxOwned};
 use crate::boxes::minf::{
-    self, MediaInformationBox as _, MediaInformationBoxOwned, MediaInformationBoxView,
+    self, MediaInformationBox as _, MediaInformationBoxOwned,
 };
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -76,51 +78,28 @@ impl MediaChild {
     }
 }
 
-impl From<RawBox<'_>> for MediaChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            mdhd::BOX_TYPE => match MediaHeaderBoxView::new(raw.data()) {
-                Ok(v) => Self::Mdhd(MediaHeaderBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            hdlr::BOX_TYPE => match HandlerReferenceBoxView::new(raw.data()) {
-                Ok(v) => Self::Hdlr(HandlerReferenceBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            minf::BOX_TYPE => match MediaInformationBoxView::new(raw.data()) {
-                Ok(v) => Self::Minf(MediaInformationBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            elng::BOX_TYPE => match ExtendedLanguageTagBoxView::new(raw.data()) {
-                Ok(v) => Self::Elng(ExtendedLanguageTagBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for MediaChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            mdhd::BOX_TYPE => typed(iter, info, Self::Mdhd),
+            hdlr::BOX_TYPE => typed(iter, info, Self::Hdlr),
+            minf::BOX_TYPE => typed(iter, info, Self::Minf),
+            elng::BOX_TYPE => typed(iter, info, Self::Elng),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&MediaChild> for MediaChild {
-    fn from(source: &MediaChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing MediaBox data.
 pub trait MediaBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<MediaChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw MediaBox bytes.
@@ -134,7 +113,7 @@ impl<'a> MediaBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
         Ok(Self { data, header })
     }
 
@@ -143,45 +122,9 @@ impl<'a> MediaBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    #[inline]
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header.header_size as usize..])
-    }
-
-    /// Returns the first MediaHeaderBox child, if present.
-    pub fn mdhd(&self) -> Option<MediaHeaderBoxView<'a>> {
-        self.children()
-            .find_as::<MediaHeaderBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first HandlerReferenceBox child, if present.
-    pub fn hdlr(&self) -> Option<HandlerReferenceBoxView<'a>> {
-        self.children()
-            .find_as::<HandlerReferenceBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first MediaInformationBox child, if present.
-    pub fn minf(&self) -> Option<MediaInformationBoxView<'a>> {
-        self.children()
-            .find_as::<MediaInformationBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first ExtendedLanguageTagBox child, if present.
-    pub fn elng(&self) -> Option<ExtendedLanguageTagBoxView<'a>> {
-        self.children()
-            .find_as::<ExtendedLanguageTagBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> MediaBox for MediaBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
         self.header.size
     }
@@ -189,21 +132,12 @@ impl<'a> MediaBox for MediaBoxView<'a> {
     fn box_type(&self) -> BoxCode {
         self.header.box_type
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for MediaBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let child_types: Vec<_> = self
-            .children()
-            .map(|c| String::from_utf8_lossy(&c.header().box_type_bytes()).to_string())
-            .collect();
         f.debug_struct("MediaBoxView")
             .field("box_size", &self.box_size())
-            .field("children", &child_types)
             .finish()
     }
 }
@@ -292,8 +226,6 @@ impl MediaBoxOwned {
 }
 
 impl MediaBox for MediaBoxOwned {
-    type Child<'a> = &'a MediaChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -301,19 +233,9 @@ impl MediaBox for MediaBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &MediaChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: MediaBox> From<&T> for MediaBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(MediaBoxView, MediaBoxOwned);
 
 crate::boxes::container_box!(MediaBoxView);
 
@@ -341,7 +263,7 @@ mod tests {
     fn roundtrip() {
         let data = make_mdia_with_children(&[0u8; 16]);
         let view = MediaBoxView::new(&data).unwrap();
-        let owned = MediaBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<MediaBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

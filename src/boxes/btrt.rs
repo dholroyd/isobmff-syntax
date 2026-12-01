@@ -11,7 +11,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -48,7 +48,7 @@ impl<'a> BitrateBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 12)?;
+        header.validate(data, BOX_TYPE, 12, SizeCheck::Exact)?;
         Ok(Self { data, header_size: header.header_size as usize })
     }
 
@@ -169,7 +169,7 @@ impl<T: BitrateBox> From<&T> for BitrateBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(BitrateBoxView);
+crate::boxes::leaf_box!(BitrateBoxView, BitrateBoxOwned);
 
 #[cfg(test)]
 mod tests {

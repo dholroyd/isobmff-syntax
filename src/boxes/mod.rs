@@ -12,49 +12,112 @@ macro_rules! impl_typed_box_view {
                 fn from_raw_box(data: &'a [u8]) -> Result<Self, crate::error::ParseError> {
                     Self::new(data)
                 }
-
-                fn child_boxes(&self) -> Option<crate::container::BoxIterator<'a>> {
-                    <Self as crate::boxes::ChildBoxes<'a>>::child_boxes(self)
-                }
             }
         )*
     };
 }
 
-/// Implement [`ChildBoxes`] for a box view that never has child boxes.
+/// Implement [`ChildLayout`] for a box view that never has child boxes, and [`BuildBox`](crate::build::BuildBox) for its owned type.
 macro_rules! leaf_box {
-    ( $View:ident ) => {
-        impl<'a> crate::boxes::ChildBoxes<'a> for $View<'a> {
-            fn child_boxes(&self) -> Option<crate::container::BoxIterator<'a>> {
-                None
+    ( $View:ident, $Owned:ident ) => {
+        impl crate::build::BuildBox for $Owned {
+            fn build(
+                iter: &mut crate::streaming::SliceBoxIterator<'_>,
+                info: &crate::streaming::BoxInfo,
+            ) -> Result<Self, crate::error::ParseError> {
+                let view = $View::new(iter.load_box(info))?;
+                <$Owned>::try_from(&view).map_err(Into::into)
+            }
+        }
+
+        impl crate::boxes::ChildLayout for $View<'_> {
+            fn children_offset(
+                _payload: &[u8],
+                _ctx: &crate::layout::BoxContext,
+            ) -> Result<Option<usize>, crate::error::ParseError> {
+                Ok(None)
             }
         }
     };
 }
 pub(crate) use leaf_box;
 
+/// Implement [`BuildBox`](crate::build::BuildBox) for the owned type of a
+/// container whose only field is its `children`.
+macro_rules! container_build {
+    ( $View:ident, $Owned:ident ) => {
+        impl crate::build::BuildBox for $Owned {
+            fn build(
+                iter: &mut crate::streaming::SliceBoxIterator<'_>,
+                info: &crate::streaming::BoxInfo,
+            ) -> Result<Self, crate::error::ParseError> {
+                $View::new(iter.load_box(info))?;
+                Ok(Self {
+                    children: crate::build::build_children(iter, info)?,
+                })
+            }
+        }
+    };
+}
+pub(crate) use container_build;
+
 /// Implement [`ChildBoxes`] for a box view whose inherent `children()` method
-/// returns its child boxes.
+/// returns its child boxes, and [`ChildLayout`] for a container whose children
+/// start at a fixed offset into the payload (0 unless given).
 macro_rules! container_box {
     ( $View:ident ) => {
-        impl<'a> crate::boxes::ChildBoxes<'a> for $View<'a> {
-            fn child_boxes(&self) -> Option<crate::container::BoxIterator<'a>> {
-                Some(self.children())
+        crate::boxes::container_box!($View, 0);
+    };
+    ( $View:ident, $offset:expr ) => {
+        impl crate::boxes::ChildLayout for $View<'_> {
+            fn children_offset(
+                payload: &[u8],
+                _ctx: &crate::layout::BoxContext,
+            ) -> Result<Option<usize>, crate::error::ParseError> {
+                crate::layout::fixed_offset(payload, $offset).map(Some)
             }
         }
     };
 }
 pub(crate) use container_box;
 
-/// Supplies [`TypedBoxView::child_boxes`](crate::container::TypedBoxView::child_boxes)
-/// for each view in [`for_each_box_view!`].
+/// Says where a box's children start, for [`crate::layout::children_offset`].
 ///
-/// `impl_typed_box_view` cannot tell which views are containers, so every box
-/// module states it by implementing this trait, either directly or with
-/// `container_box!` or `leaf_box!`. Leaving it out is a compile error, so a
-/// newly added box cannot silently be treated as a leaf.
-pub(crate) trait ChildBoxes<'a> {
-    fn child_boxes(&self) -> Option<crate::container::BoxIterator<'a>>;
+/// `impl_registered_children_offset` cannot tell which views are containers,
+/// so every view in [`for_each_box_view!`] must state it by implementing this,
+/// usually through `container_box!` or `leaf_box!`. Leaving it out is a compile
+/// error, so a newly added box cannot silently be treated as a leaf.
+pub(crate) trait ChildLayout {
+    /// Returns where the children start as an offset into the payload, or
+    /// `None` for a box without children. `payload` holds at least
+    /// `min(payload_len, LAYOUT_PREFIX_LEN)` bytes.
+    fn children_offset(
+        payload: &[u8],
+        ctx: &crate::layout::BoxContext,
+    ) -> Result<Option<usize>, crate::error::ParseError>;
+}
+
+/// Generates [`registered_children_offset`] from the box list.
+macro_rules! impl_registered_children_offset {
+    ( $( $module:ident :: { $View:ident, $Owned:ident } ),* $(,)? ) => {
+        /// Looks up a box type in [`for_each_box_view!`] and returns where its
+        /// children start, or `None` if the type is not in the list.
+        #[allow(unreachable_patterns)]
+        pub(crate) fn registered_children_offset(
+            box_type: mp4ra_rust::BoxCode,
+            payload: &[u8],
+            ctx: &crate::layout::BoxContext,
+        ) -> Option<Result<Option<usize>, crate::error::ParseError>> {
+            match box_type {
+                $(
+                    $module::BOX_TYPE => Some(
+                        <$module::$View<'_> as ChildLayout>::children_offset(payload, ctx),
+                    ),
+                )*
+                _ => None,
+            }
+        }
+    };
 }
 
 // Container boxes
@@ -799,3 +862,4 @@ macro_rules! for_each_box_view {
 
 // TypedBoxView implementations for all concrete box view types.
 for_each_box_view!(impl_typed_box_view);
+for_each_box_view!(impl_registered_children_offset);

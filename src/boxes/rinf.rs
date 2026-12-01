@@ -11,12 +11,14 @@
 //! }
 //! ```
 
-use crate::boxes::frma::{self, OriginalFormatBox as _, OriginalFormatBoxOwned, OriginalFormatBoxView};
-use crate::boxes::schm::{self, SchemeTypeBox as _, SchemeTypeBoxOwned, SchemeTypeBoxView};
-use crate::boxes::schi::{self, SchemeInformationBox as _, SchemeInformationBoxOwned, SchemeInformationBoxView};
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::boxes::frma::{self, OriginalFormatBox as _, OriginalFormatBoxOwned};
+use crate::boxes::schm::{self, SchemeTypeBox as _, SchemeTypeBoxOwned};
+use crate::boxes::schi::{self, SchemeInformationBox as _, SchemeInformationBoxOwned};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -68,47 +70,27 @@ impl RestrictedSchemeInfoChild {
     }
 }
 
-impl From<RawBox<'_>> for RestrictedSchemeInfoChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            frma::BOX_TYPE => match OriginalFormatBoxView::new(raw.data()) {
-                Ok(v) => Self::Frma(OriginalFormatBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            schm::BOX_TYPE => match SchemeTypeBoxView::new(raw.data()) {
-                Ok(v) => Self::Schm(SchemeTypeBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            schi::BOX_TYPE => match SchemeInformationBoxView::new(raw.data()) {
-                Ok(v) => Self::Schi(SchemeInformationBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for RestrictedSchemeInfoChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            frma::BOX_TYPE => typed(iter, info, Self::Frma),
+            schm::BOX_TYPE => typed(iter, info, Self::Schm),
+            schi::BOX_TYPE => typed(iter, info, Self::Schi),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&RestrictedSchemeInfoChild> for RestrictedSchemeInfoChild {
-    fn from(source: &RestrictedSchemeInfoChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing RestrictedSchemeInfoBox data.
 pub trait RestrictedSchemeInfoBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<RestrictedSchemeInfoChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw RestrictedSchemeInfoBox bytes.
@@ -122,7 +104,7 @@ impl<'a> RestrictedSchemeInfoBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
         Ok(Self { data, header })
     }
 
@@ -131,38 +113,9 @@ impl<'a> RestrictedSchemeInfoBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    #[inline]
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header.header_size as usize..])
-    }
-
-    /// Returns the first OriginalFormatBox child, if present.
-    pub fn frma(&self) -> Option<OriginalFormatBoxView<'a>> {
-        self.children()
-            .find_as::<OriginalFormatBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first SchemeTypeBox child, if present.
-    pub fn schm(&self) -> Option<SchemeTypeBoxView<'a>> {
-        self.children()
-            .find_as::<SchemeTypeBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first SchemeInformationBox child, if present.
-    pub fn schi(&self) -> Option<SchemeInformationBoxView<'a>> {
-        self.children()
-            .find_as::<SchemeInformationBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> RestrictedSchemeInfoBox for RestrictedSchemeInfoBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
         self.header.size
     }
@@ -170,21 +123,12 @@ impl<'a> RestrictedSchemeInfoBox for RestrictedSchemeInfoBoxView<'a> {
     fn box_type(&self) -> BoxCode {
         self.header.box_type
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for RestrictedSchemeInfoBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let child_types: Vec<_> = self
-            .children()
-            .map(|c| String::from_utf8_lossy(&c.header().box_type_bytes()).to_string())
-            .collect();
         f.debug_struct("RestrictedSchemeInfoBoxView")
             .field("box_size", &self.box_size())
-            .field("children", &child_types)
             .finish()
     }
 }
@@ -259,8 +203,6 @@ impl RestrictedSchemeInfoBoxOwned {
 }
 
 impl RestrictedSchemeInfoBox for RestrictedSchemeInfoBoxOwned {
-    type Child<'a> = &'a RestrictedSchemeInfoChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -268,19 +210,9 @@ impl RestrictedSchemeInfoBox for RestrictedSchemeInfoBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &RestrictedSchemeInfoChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: RestrictedSchemeInfoBox> From<&T> for RestrictedSchemeInfoBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(RestrictedSchemeInfoBoxView, RestrictedSchemeInfoBoxOwned);
 
 crate::boxes::container_box!(RestrictedSchemeInfoBoxView);
 
@@ -306,7 +238,7 @@ mod tests {
     fn roundtrip() {
         let data = make_rinf();
         let view = RestrictedSchemeInfoBoxView::new(&data).unwrap();
-        let owned = RestrictedSchemeInfoBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<RestrictedSchemeInfoBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

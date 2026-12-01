@@ -23,7 +23,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use crate::types::IsoLanguageCode;
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
@@ -74,7 +74,7 @@ impl<'a> MediaHeaderBoxView<'a> {
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
         let payload_size = if header.version == 0 { 20 } else { 32 };
-        let fullbox_offset = header.validate(data, BOX_TYPE, Some(1), payload_size)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, Some(1), payload_size, SizeCheck::Exact)?;
         Ok(Self { data, fullbox_offset })
     }
 
@@ -290,7 +290,7 @@ impl<T: MediaHeaderBox> From<&T> for MediaHeaderBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(MediaHeaderBoxView);
+crate::boxes::leaf_box!(MediaHeaderBoxView, MediaHeaderBoxOwned);
 
 #[cfg(test)]
 mod tests {

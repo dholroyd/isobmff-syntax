@@ -22,7 +22,7 @@
 //! ```
 
 use crate::error::{ParseError, validate_entry_count};
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -95,7 +95,7 @@ impl<'a> FileReservoirBoxView<'a> {
         let header = FullBoxHeader::parse(data, data.len())?;
         let version = header.version;
         let entry_count_size = if version == 0 { 2 } else { 4 };
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, entry_count_size)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, entry_count_size, SizeCheck::Exact)?;
 
         let entry_count = if version == 0 {
             BigEndian::read_u16(&data[fullbox_offset + 4..fullbox_offset + 6]) as u32
@@ -269,7 +269,7 @@ impl<T: FileReservoirBox> From<&T> for FileReservoirBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(FileReservoirBoxView);
+crate::boxes::leaf_box!(FileReservoirBoxView, FileReservoirBoxOwned);
 
 #[cfg(test)]
 mod tests {

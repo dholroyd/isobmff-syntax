@@ -11,14 +11,16 @@
 //! ```
 
 use crate::boxes::fecr::{
-    self, FECReservoirBox as _, FECReservoirBoxOwned, FECReservoirBoxView,
+    self, FECReservoirBox as _, FECReservoirBoxOwned,
 };
 use crate::boxes::fire::{
-    self, FileReservoirBox as _, FileReservoirBoxOwned, FileReservoirBoxView,
+    self, FileReservoirBox as _, FileReservoirBoxOwned,
 };
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -65,58 +67,41 @@ impl PartitionEntryChild {
     }
 }
 
-impl From<RawBox<'_>> for PartitionEntryChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            fecr::BOX_TYPE => match FECReservoirBoxView::new(raw.data()) {
-                Ok(v) => Self::Fecr(FECReservoirBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            fire::BOX_TYPE => match FileReservoirBoxView::new(raw.data()) {
-                Ok(v) => Self::Fire(FileReservoirBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for PartitionEntryChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            fecr::BOX_TYPE => typed(iter, info, Self::Fecr),
+            fire::BOX_TYPE => typed(iter, info, Self::Fire),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&PartitionEntryChild> for PartitionEntryChild {
-    fn from(source: &PartitionEntryChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing PartitionEntryBox data.
 pub trait PartitionEntryBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<PartitionEntryChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw PartitionEntryBox bytes.
 #[derive(Clone, Copy)]
 pub struct PartitionEntryBoxView<'a> {
     data: &'a [u8],
-    header_size: usize,
+    size: u64,
 }
 
 impl<'a> PartitionEntryBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
-        Ok(Self { data, header_size: header.header_size as usize })
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
+        Ok(Self { data, size: header.size })
     }
 
     /// Returns the underlying byte slice.
@@ -124,47 +109,21 @@ impl<'a> PartitionEntryBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header_size..])
-    }
-
-    /// Returns the first FECReservoirBox child, if present.
-    pub fn fecr(&self) -> Option<FECReservoirBoxView<'a>> {
-        self.children()
-            .find_as::<FECReservoirBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first FileReservoirBox child, if present.
-    pub fn fire(&self) -> Option<FileReservoirBoxView<'a>> {
-        self.children()
-            .find_as::<FileReservoirBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> PartitionEntryBox for PartitionEntryBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
-        self.data.len() as u64
+        self.size
     }
 
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
-    }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
     }
 }
 
 impl std::fmt::Debug for PartitionEntryBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PartitionEntryBoxView")
-            .field("children_count", &self.children().count())
             .finish()
     }
 }
@@ -228,8 +187,6 @@ impl PartitionEntryBoxOwned {
 }
 
 impl PartitionEntryBox for PartitionEntryBoxOwned {
-    type Child<'a> = &'a PartitionEntryChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -237,19 +194,9 @@ impl PartitionEntryBox for PartitionEntryBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &PartitionEntryChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: PartitionEntryBox> From<&T> for PartitionEntryBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(PartitionEntryBoxView, PartitionEntryBoxOwned);
 
 crate::boxes::container_box!(PartitionEntryBoxView);
 
@@ -267,15 +214,14 @@ mod tests {
     #[test]
     fn parse_empty_paen() {
         let data = make_paen();
-        let view = PartitionEntryBoxView::new(&data).unwrap();
-        assert_eq!(view.children().count(), 0);
+        PartitionEntryBoxView::new(&data).unwrap();
     }
 
     #[test]
     fn roundtrip() {
         let data = make_paen();
         let view = PartitionEntryBoxView::new(&data).unwrap();
-        let owned = PartitionEntryBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<PartitionEntryBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

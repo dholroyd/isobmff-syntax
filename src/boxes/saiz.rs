@@ -19,7 +19,7 @@
 //! ```
 
 use crate::error::{ParseError, validate_entry_count};
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::{BoxCode, FourCC};
 use std::io::{self, Write};
@@ -81,7 +81,7 @@ impl<'a> SampleAuxiliaryInformationSizesBoxView<'a> {
             offset_after_flags += 8;
         }
 
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, offset_after_flags + 5)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, offset_after_flags + 5, SizeCheck::Exact)?;
 
         let mut offset = fullbox_offset + 4 + offset_after_flags;
         let default_sample_info_size = data[offset];
@@ -353,7 +353,7 @@ impl<T: SampleAuxiliaryInformationSizesBox> From<&T> for SampleAuxiliaryInformat
     }
 }
 
-crate::boxes::leaf_box!(SampleAuxiliaryInformationSizesBoxView);
+crate::boxes::leaf_box!(SampleAuxiliaryInformationSizesBoxView, SampleAuxiliaryInformationSizesBoxOwned);
 
 #[cfg(test)]
 mod tests {

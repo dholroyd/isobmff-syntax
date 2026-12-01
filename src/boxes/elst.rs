@@ -20,7 +20,7 @@
 //! ```
 
 use crate::error::{ParseError, validate_entry_count};
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use crate::types::FixedPoint16_16;
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
@@ -105,7 +105,7 @@ impl<'a> EditListBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, Some(1), 4)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, Some(1), 4, SizeCheck::Exact)?;
 
         let view = Self { data, fullbox_offset };
 
@@ -281,7 +281,7 @@ impl<T: EditListBox> From<&T> for EditListBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(EditListBoxView);
+crate::boxes::leaf_box!(EditListBoxView, EditListBoxOwned);
 
 #[cfg(test)]
 mod tests {

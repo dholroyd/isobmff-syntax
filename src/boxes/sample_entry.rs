@@ -42,8 +42,9 @@
 //! }
 //! ```
 
-use crate::container::{BoxIterator, RawBox};
+use crate::container::{RawBox};
 use crate::error::ParseError;
+use crate::layout::BoxContext;
 use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
 use crate::types::UFixedPoint16_16;
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
@@ -107,7 +108,25 @@ impl SampleEntryKind {
         }
     }
 
+    /// Determines the sample entry kind from a box type code, falling back to
+    /// the track's handler type when the code is not a known sample entry type.
+    ///
+    /// The code is preferred because it identifies the codec directly, and the
+    /// handler type may not have been seen yet when the sample entry is read.
+    pub fn resolve(box_type: BoxCode, handler: Option<HandlerCode>) -> Self {
+        match (Self::from_box_type(box_type), handler) {
+            (Self::Other, Some(HandlerCode::VIDE | HandlerCode::AUXV | HandlerCode::PICT)) => {
+                Self::Visual
+            }
+            (Self::Other, Some(HandlerCode::SOUN)) => Self::Audio,
+            (kind, _) => kind,
+        }
+    }
+
     /// Returns the header size for this sample entry kind.
+    ///
+    /// For audio sample entries this excludes any QuickTime sound sample
+    /// description extension; see [`quicktime_sound_extension_len`].
     pub fn header_size(self) -> usize {
         match self {
             Self::Visual => VISUAL_HEADER_SIZE,
@@ -116,6 +135,40 @@ impl SampleEntryKind {
             Self::SubtitleText | Self::Other => BASE_HEADER_SIZE,
         }
     }
+}
+
+/// Returns the length of the QuickTime sound sample description extension that
+/// follows the audio sample entry fields, for an entry with the given version.
+///
+/// QuickTime sound sample descriptions version 1 and 2 add 16 and 36 bytes. ISO
+/// files reuse the same field for `AudioSampleEntryV1`, which has no extension,
+/// but only inside a version 1 `stsd`.
+pub fn quicktime_sound_extension_len(version: u16, ctx: &BoxContext) -> usize {
+    let quicktime = ctx.quicktime() || ctx.stsd_version.unwrap_or(0) == 0;
+    match (quicktime, version) {
+        (true, 1) => 16,
+        (true, 2) => 36,
+        _ => 0,
+    }
+}
+
+/// Returns where the children of a sample entry start, as an offset into its
+/// payload. Sample entries are the children of `stsd`.
+pub(crate) fn children_offset(
+    box_type: BoxCode,
+    payload: &[u8],
+    ctx: &BoxContext,
+) -> Result<usize, ParseError> {
+    let kind = SampleEntryKind::resolve(box_type, ctx.handler);
+    let mut offset = kind.header_size() - 8;
+    if kind == SampleEntryKind::Audio {
+        let version = payload.get(8..10).ok_or(ParseError::BufferTooShort {
+            expected: offset,
+            found: payload.len(),
+        })?;
+        offset += quicktime_sound_extension_len(BigEndian::read_u16(version), ctx);
+    }
+    crate::layout::fixed_offset(payload, offset)
 }
 
 /// Common interface for all sample entries.
@@ -179,6 +232,27 @@ pub trait AudioSampleEntry {
     /// Returns the sample rate as unsigned fixed 16.16.
     fn sample_rate(&self) -> UFixedPoint16_16;
 
+    /// Returns the entry version: the QuickTime sound sample description
+    /// version, or `entry_version` of an ISO `AudioSampleEntryV1`. It is 0 in
+    /// an ISO `AudioSampleEntry`, where the field is reserved.
+    fn version(&self) -> u16;
+
+    /// Returns the QuickTime revision level (reserved in ISO files).
+    fn revision(&self) -> u16;
+
+    /// Returns the QuickTime vendor code (reserved in ISO files).
+    fn vendor(&self) -> u32;
+
+    /// Returns the QuickTime compression ID (`pre_defined` in ISO files).
+    fn compression_id(&self) -> i16;
+
+    /// Returns the QuickTime packet size (reserved in ISO files).
+    fn packet_size(&self) -> u16;
+
+    /// Returns the raw QuickTime sound sample description version 1 or 2
+    /// extension fields, or an empty slice if there are none.
+    fn quicktime_extension(&self) -> &[u8];
+
     /// Returns the raw child box data after the audio sample entry header.
     fn children_data(&self) -> &[u8];
 }
@@ -190,6 +264,9 @@ pub trait AudioSampleEntry {
 #[derive(Clone, Copy)]
 pub struct SampleEntryView<'a> {
     data: &'a [u8],
+    /// `data` from 8 bytes before the payload, so the field offsets below
+    /// hold whatever the size of the box header.
+    fields: &'a [u8],
     header: BoxHeader,
     kind: SampleEntryKind,
 }
@@ -207,16 +284,17 @@ impl<'a> SampleEntryView<'a> {
         }
 
         // Need at least base header size
-        if data.len() < BASE_HEADER_SIZE {
+        let fields = &data[header.header_size as usize - 8..];
+        if fields.len() < BASE_HEADER_SIZE {
             return Err(ParseError::BufferTooShort {
                 expected: BASE_HEADER_SIZE,
-                found: data.len(),
+                found: fields.len(),
             });
         }
 
         let kind = SampleEntryKind::from_box_type(header.box_type);
 
-        Ok(Self { data, header, kind })
+        Ok(Self { data, fields, header, kind })
     }
 
     /// Creates a view from a RawBox.
@@ -239,12 +317,18 @@ impl<'a> SampleEntryView<'a> {
     /// Returns the header size for this sample entry type.
     #[inline]
     pub fn header_size(&self) -> usize {
-        self.kind.header_size()
+        let base = self.kind.header_size();
+        if self.kind == SampleEntryKind::Audio && self.fields.len() >= 18 {
+            let version = BigEndian::read_u16(&self.fields[16..18]);
+            base + quicktime_sound_extension_len(version, &BoxContext::default())
+        } else {
+            base
+        }
     }
 
     /// Returns the payload data after the sample entry header (child boxes).
     pub fn children_data(&self) -> &'a [u8] {
-        &self.data[self.header_size().min(self.data.len())..]
+        &self.fields[self.header_size().min(self.fields.len())..]
     }
 }
 
@@ -259,16 +343,11 @@ impl SampleEntry for SampleEntryView<'_> {
 
     fn data_reference_index(&self) -> u16 {
         // data_reference_index is at offset 14-15 (after 8 byte header + 6 reserved)
-        BigEndian::read_u16(&self.data[14..16])
+        BigEndian::read_u16(&self.fields[14..16])
     }
 }
 
-impl<'a> SampleEntryView<'a> {
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(self.children_data())
-    }
-}
+impl<'a> SampleEntryView<'a> {}
 
 impl std::fmt::Debug for SampleEntryView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -292,6 +371,9 @@ impl std::fmt::Debug for SampleEntryView<'_> {
 #[derive(Clone, Copy)]
 pub struct VisualSampleEntryView<'a> {
     data: &'a [u8],
+    /// `data` from 8 bytes before the payload, so the field offsets below
+    /// hold whatever the size of the box header.
+    fields: &'a [u8],
     header: BoxHeader,
 }
 
@@ -307,14 +389,15 @@ impl<'a> VisualSampleEntryView<'a> {
             });
         }
 
-        if data.len() < VISUAL_HEADER_SIZE {
+        let fields = &data[header.header_size as usize - 8..];
+        if fields.len() < VISUAL_HEADER_SIZE {
             return Err(ParseError::BufferTooShort {
                 expected: VISUAL_HEADER_SIZE,
-                found: data.len(),
+                found: fields.len(),
             });
         }
 
-        Ok(Self { data, header })
+        Ok(Self { data, fields, header })
     }
 
     /// Creates a view from a RawBox.
@@ -330,7 +413,7 @@ impl<'a> VisualSampleEntryView<'a> {
 
     /// Returns the payload data after the visual sample entry header (child boxes).
     pub fn children_data(&self) -> &'a [u8] {
-        &self.data[VISUAL_HEADER_SIZE.min(self.data.len())..]
+        &self.fields[VISUAL_HEADER_SIZE.min(self.fields.len())..]
     }
 }
 
@@ -344,33 +427,33 @@ impl SampleEntry for VisualSampleEntryView<'_> {
     }
 
     fn data_reference_index(&self) -> u16 {
-        BigEndian::read_u16(&self.data[14..16])
+        BigEndian::read_u16(&self.fields[14..16])
     }
 }
 
 impl VisualSampleEntry for VisualSampleEntryView<'_> {
     fn width(&self) -> u16 {
-        BigEndian::read_u16(&self.data[32..34])
+        BigEndian::read_u16(&self.fields[32..34])
     }
 
     fn height(&self) -> u16 {
-        BigEndian::read_u16(&self.data[34..36])
+        BigEndian::read_u16(&self.fields[34..36])
     }
 
     fn horiz_resolution(&self) -> UFixedPoint16_16 {
-        UFixedPoint16_16::from_raw(BigEndian::read_u32(&self.data[36..40]))
+        UFixedPoint16_16::from_raw(BigEndian::read_u32(&self.fields[36..40]))
     }
 
     fn vert_resolution(&self) -> UFixedPoint16_16 {
-        UFixedPoint16_16::from_raw(BigEndian::read_u32(&self.data[40..44]))
+        UFixedPoint16_16::from_raw(BigEndian::read_u32(&self.fields[40..44]))
     }
 
     fn frame_count(&self) -> u16 {
-        BigEndian::read_u16(&self.data[48..50])
+        BigEndian::read_u16(&self.fields[48..50])
     }
 
     fn compressor_name(&self) -> Result<&str, ParseError> {
-        let len_byte = self.data[50];
+        let len_byte = self.fields[50];
         if len_byte > 31 {
             return Err(ParseError::InvalidFieldSize {
                 field: "compressor_name_length",
@@ -378,7 +461,7 @@ impl VisualSampleEntry for VisualSampleEntryView<'_> {
             });
         }
         let len = len_byte as usize;
-        std::str::from_utf8(&self.data[51..51 + len]).map_err(|_| {
+        std::str::from_utf8(&self.fields[51..51 + len]).map_err(|_| {
             ParseError::InvalidStringEncoding {
                 context: "compressor_name",
             }
@@ -386,7 +469,7 @@ impl VisualSampleEntry for VisualSampleEntryView<'_> {
     }
 
     fn depth(&self) -> u16 {
-        BigEndian::read_u16(&self.data[82..84])
+        BigEndian::read_u16(&self.fields[82..84])
     }
 
     fn children_data(&self) -> &[u8] {
@@ -394,12 +477,7 @@ impl VisualSampleEntry for VisualSampleEntryView<'_> {
     }
 }
 
-impl<'a> VisualSampleEntryView<'a> {
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(self.children_data())
-    }
-}
+impl<'a> VisualSampleEntryView<'a> {}
 
 impl std::fmt::Debug for VisualSampleEntryView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -597,12 +675,27 @@ impl TryFrom<&VisualSampleEntryView<'_>> for VisualSampleEntryOwned {
 #[derive(Clone, Copy)]
 pub struct AudioSampleEntryView<'a> {
     data: &'a [u8],
+    /// `data` from 8 bytes before the payload, so the field offsets below
+    /// hold whatever the size of the box header.
+    fields: &'a [u8],
     header: BoxHeader,
+    /// Length of the QuickTime sound sample description extension.
+    extension_len: usize,
 }
 
 impl<'a> AudioSampleEntryView<'a> {
     /// Creates a new view over the given bytes.
+    ///
+    /// Without context, a version 1 or 2 entry is taken to carry the QuickTime
+    /// sound sample description extension. Use
+    /// [`with_context`](Self::with_context) to decide that from the file.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
+        Self::with_context(data, &BoxContext::default())
+    }
+
+    /// Creates a new view over the given bytes, using `ctx` to decide whether
+    /// the entry carries a QuickTime sound sample description extension.
+    pub fn with_context(data: &'a [u8], ctx: &BoxContext) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
 
         if header.size != data.len() as u64 {
@@ -612,14 +705,24 @@ impl<'a> AudioSampleEntryView<'a> {
             });
         }
 
-        if data.len() < AUDIO_HEADER_SIZE {
+        let fields = &data[header.header_size as usize - 8..];
+        if fields.len() < AUDIO_HEADER_SIZE {
             return Err(ParseError::BufferTooShort {
                 expected: AUDIO_HEADER_SIZE,
-                found: data.len(),
+                found: fields.len(),
             });
         }
 
-        Ok(Self { data, header })
+        let version = BigEndian::read_u16(&fields[16..18]);
+        let extension_len = quicktime_sound_extension_len(version, ctx);
+        if fields.len() < AUDIO_HEADER_SIZE + extension_len {
+            return Err(ParseError::BufferTooShort {
+                expected: AUDIO_HEADER_SIZE + extension_len,
+                found: fields.len(),
+            });
+        }
+
+        Ok(Self { data, fields, header, extension_len })
     }
 
     /// Creates a view from a RawBox.
@@ -635,12 +738,17 @@ impl<'a> AudioSampleEntryView<'a> {
 
     /// Returns the sample rate as a u32 (integer part only).
     pub fn sample_rate_integer(&self) -> u32 {
-        BigEndian::read_u16(&self.data[32..34]) as u32
+        BigEndian::read_u16(&self.fields[32..34]) as u32
     }
 
     /// Returns the payload data after the audio sample entry header (child boxes).
     pub fn children_data(&self) -> &'a [u8] {
-        &self.data[AUDIO_HEADER_SIZE.min(self.data.len())..]
+        &self.fields[(AUDIO_HEADER_SIZE + self.extension_len).min(self.fields.len())..]
+    }
+
+    /// Returns the raw QuickTime sound sample description extension fields.
+    pub fn quicktime_extension(&self) -> &'a [u8] {
+        &self.fields[AUDIO_HEADER_SIZE..AUDIO_HEADER_SIZE + self.extension_len]
     }
 }
 
@@ -654,21 +762,45 @@ impl SampleEntry for AudioSampleEntryView<'_> {
     }
 
     fn data_reference_index(&self) -> u16 {
-        BigEndian::read_u16(&self.data[14..16])
+        BigEndian::read_u16(&self.fields[14..16])
     }
 }
 
 impl AudioSampleEntry for AudioSampleEntryView<'_> {
     fn channel_count(&self) -> u16 {
-        BigEndian::read_u16(&self.data[24..26])
+        BigEndian::read_u16(&self.fields[24..26])
     }
 
     fn sample_size(&self) -> u16 {
-        BigEndian::read_u16(&self.data[26..28])
+        BigEndian::read_u16(&self.fields[26..28])
     }
 
     fn sample_rate(&self) -> UFixedPoint16_16 {
-        UFixedPoint16_16::from_raw(BigEndian::read_u32(&self.data[32..36]))
+        UFixedPoint16_16::from_raw(BigEndian::read_u32(&self.fields[32..36]))
+    }
+
+    fn version(&self) -> u16 {
+        BigEndian::read_u16(&self.fields[16..18])
+    }
+
+    fn revision(&self) -> u16 {
+        BigEndian::read_u16(&self.fields[18..20])
+    }
+
+    fn vendor(&self) -> u32 {
+        BigEndian::read_u32(&self.fields[20..24])
+    }
+
+    fn compression_id(&self) -> i16 {
+        BigEndian::read_i16(&self.fields[28..30])
+    }
+
+    fn packet_size(&self) -> u16 {
+        BigEndian::read_u16(&self.fields[30..32])
+    }
+
+    fn quicktime_extension(&self) -> &[u8] {
+        AudioSampleEntryView::quicktime_extension(self)
     }
 
     fn children_data(&self) -> &[u8] {
@@ -676,12 +808,7 @@ impl AudioSampleEntry for AudioSampleEntryView<'_> {
     }
 }
 
-impl<'a> AudioSampleEntryView<'a> {
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(self.children_data())
-    }
-}
+impl<'a> AudioSampleEntryView<'a> {}
 
 impl std::fmt::Debug for AudioSampleEntryView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -707,6 +834,19 @@ pub struct AudioSampleEntryOwned {
     pub sample_size: u16,
     /// Sample rate as unsigned fixed 16.16.
     pub sample_rate: UFixedPoint16_16,
+    /// Entry version (QuickTime sound sample description version, or ISO
+    /// `entry_version`).
+    pub version: u16,
+    /// QuickTime revision level.
+    pub revision: u16,
+    /// QuickTime vendor code.
+    pub vendor: u32,
+    /// QuickTime compression ID.  Named `pre_defined` (and set to `0`) in ISOBMFF files.
+    pub compression_id: i16,
+    /// QuickTime packet size.  Named `reserved` (and set to `0`) in ISOBMFF files.
+    pub packet_size: u16,
+    /// Raw QuickTime sound sample description version 1 or 2 extension fields.
+    pub quicktime_extension: Vec<u8>,
     /// Raw child box data (e.g. esds, dac3).
     pub children_data: Vec<u8>,
 }
@@ -727,7 +867,9 @@ impl AudioSampleEntryOwned {
 
     /// Returns the serialized size of the box.
     fn serialized_size(&self) -> u64 {
-        let payload = (AUDIO_HEADER_SIZE - 8) as u64 + self.children_data.len() as u64;
+        let payload = (AUDIO_HEADER_SIZE - 8) as u64
+            + self.quicktime_extension.len() as u64
+            + self.children_data.len() as u64;
         header_size_for_payload(payload) + payload
     }
 
@@ -739,18 +881,18 @@ impl AudioSampleEntryOwned {
         writer.write_all(&[0u8; 6])?;
         // data_reference_index
         writer.write_u16::<BigEndian>(self.data_reference_index)?;
-        // reserved (8 bytes)
-        writer.write_all(&[0u8; 8])?;
+        writer.write_u16::<BigEndian>(self.version)?;
+        writer.write_u16::<BigEndian>(self.revision)?;
+        writer.write_u32::<BigEndian>(self.vendor)?;
         // channelcount
         writer.write_u16::<BigEndian>(self.channel_count)?;
         // samplesize
         writer.write_u16::<BigEndian>(self.sample_size)?;
-        // pre_defined = 0
-        writer.write_u16::<BigEndian>(0)?;
-        // reserved = 0
-        writer.write_u16::<BigEndian>(0)?;
+        writer.write_i16::<BigEndian>(self.compression_id)?;
+        writer.write_u16::<BigEndian>(self.packet_size)?;
         // samplerate
         writer.write_u32::<BigEndian>(self.sample_rate.raw())?;
+        writer.write_all(&self.quicktime_extension)?;
         // children
         writer.write_all(&self.children_data)?;
         Ok(())
@@ -765,6 +907,12 @@ impl Default for AudioSampleEntryOwned {
             channel_count: 2,
             sample_size: 16,
             sample_rate: UFixedPoint16_16::ZERO,
+            version: 0,
+            revision: 0,
+            vendor: 0,
+            compression_id: 0,
+            packet_size: 0,
+            quicktime_extension: Vec::new(),
             children_data: Vec::new(),
         }
     }
@@ -797,6 +945,30 @@ impl AudioSampleEntry for AudioSampleEntryOwned {
         self.sample_rate
     }
 
+    fn version(&self) -> u16 {
+        self.version
+    }
+
+    fn revision(&self) -> u16 {
+        self.revision
+    }
+
+    fn vendor(&self) -> u32 {
+        self.vendor
+    }
+
+    fn compression_id(&self) -> i16 {
+        self.compression_id
+    }
+
+    fn packet_size(&self) -> u16 {
+        self.packet_size
+    }
+
+    fn quicktime_extension(&self) -> &[u8] {
+        &self.quicktime_extension
+    }
+
     fn children_data(&self) -> &[u8] {
         &self.children_data
     }
@@ -810,6 +982,12 @@ impl<T: AudioSampleEntry + SampleEntry> From<&T> for AudioSampleEntryOwned {
             channel_count: source.channel_count(),
             sample_size: source.sample_size(),
             sample_rate: source.sample_rate(),
+            version: source.version(),
+            revision: source.revision(),
+            vendor: source.vendor(),
+            compression_id: source.compression_id(),
+            packet_size: source.packet_size(),
+            quicktime_extension: source.quicktime_extension().to_vec(),
             children_data: source.children_data().to_vec(),
         }
     }
@@ -904,9 +1082,10 @@ mod tests {
         let data = make_visual_sample_entry(b"avc1");
         let view = VisualSampleEntryView::new(&data).unwrap();
 
-        let children: Vec<_> = view.children().collect();
-        assert_eq!(children.len(), 1);
-        assert_eq!(children[0].box_type(), BoxCode::AVCC);
+        assert_eq!(
+            crate::container::RawBox::new(view.children_data()).unwrap().box_type(),
+            BoxCode::AVCC
+        );
     }
 
     #[test]
@@ -926,9 +1105,10 @@ mod tests {
         let data = make_audio_sample_entry(b"mp4a");
         let view = AudioSampleEntryView::new(&data).unwrap();
 
-        let children: Vec<_> = view.children().collect();
-        assert_eq!(children.len(), 1);
-        assert_eq!(children[0].box_type(), BoxCode::ESDS);
+        assert_eq!(
+            crate::container::RawBox::new(view.children_data()).unwrap().box_type(),
+            BoxCode::ESDS
+        );
     }
 
     #[test]
@@ -947,9 +1127,10 @@ mod tests {
         let data = make_visual_sample_entry(b"avc1");
         let view = SampleEntryView::new(&data).unwrap();
 
-        let children: Vec<_> = view.children().collect();
-        assert_eq!(children.len(), 1);
-        assert_eq!(children[0].box_type(), BoxCode::AVCC);
+        assert_eq!(
+            crate::container::RawBox::new(view.children_data()).unwrap().box_type(),
+            BoxCode::AVCC
+        );
     }
 
     #[test]
@@ -1028,4 +1209,44 @@ mod tests {
         owned.write_to(&mut output).unwrap();
         assert_eq!(data, output);
     }
+
+    #[test]
+    fn quicktime_sound_v1_round_trips() {
+        // mp4a, version 1, with 16 bytes of extension and one child box.
+        let mut data = vec![0u8; AUDIO_HEADER_SIZE + 16];
+        data[4..8].copy_from_slice(b"mp4a");
+        data[14..16].copy_from_slice(&1u16.to_be_bytes());
+        data[16..18].copy_from_slice(&1u16.to_be_bytes());
+        data[20..24].copy_from_slice(b"appl");
+        data[28..30].copy_from_slice(&(-2i16).to_be_bytes());
+        data[32..36].copy_from_slice(&(48000u32 << 16).to_be_bytes());
+        data[36..52].copy_from_slice(&[7u8; 16]);
+        data.extend_from_slice(&[0, 0, 0, 12, b'e', b's', b'd', b's', 0, 0, 0, 0]);
+        let size = data.len() as u32;
+        data[0..4].copy_from_slice(&size.to_be_bytes());
+
+        let view = AudioSampleEntryView::new(&data).unwrap();
+        assert_eq!(view.version(), 1);
+        assert_eq!(view.vendor(), u32::from_be_bytes(*b"appl"));
+        assert_eq!(view.compression_id(), -2);
+        assert_eq!(view.quicktime_extension(), &[7u8; 16]);
+        assert_eq!(&view.children_data()[4..8], b"esds");
+
+        let owned = AudioSampleEntryOwned::from(&view);
+        let mut out = Vec::new();
+        owned.write_to(&mut out).unwrap();
+        assert_eq!(out, data);
+
+        // In an ISO file with a version 1 stsd, the same bytes are an
+        // AudioSampleEntryV1 with no extension.
+        let ctx = BoxContext {
+            stsd_version: Some(1),
+            brand: crate::layout::FileBrand::Iso,
+            ..BoxContext::default()
+        };
+        let view = AudioSampleEntryView::with_context(&data, &ctx).unwrap();
+        assert!(view.quicktime_extension().is_empty());
+        assert_eq!(view.children_data().len(), 16 + 12);
+    }
+
 }

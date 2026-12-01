@@ -31,9 +31,11 @@
 //! }
 //! ```
 
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildBox, BuildChild, build_children, opaque};
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_box_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -71,25 +73,17 @@ impl ItemReferenceChild {
     }
 }
 
-impl From<RawBox<'_>> for ItemReferenceChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        Self::Other(OpaqueBoxOwned::from_raw_box(&raw))
-    }
-}
-
-impl From<&ItemReferenceChild> for ItemReferenceChild {
-    fn from(source: &ItemReferenceChild) -> Self {
-        source.clone()
+impl BuildChild for ItemReferenceChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        Ok(Self::Other(opaque(iter, info)))
     }
 }
 
 /// Common interface for accessing ItemReferenceBox data.
 pub trait ItemReferenceBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<ItemReferenceChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
@@ -101,15 +95,13 @@ pub trait ItemReferenceBox {
 
     /// Returns the flags.
     fn flags(&self) -> u32;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw ItemReferenceBox bytes.
 #[derive(Clone, Copy)]
 pub struct ItemReferenceBoxView<'a> {
     data: &'a [u8],
+    size: u64,
     fullbox_offset: usize,
     version: u8,
 }
@@ -118,9 +110,9 @@ impl<'a> ItemReferenceBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 0)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 0, SizeCheck::Prefix)?;
         let version = header.version;
-        Ok(Self { data, fullbox_offset, version })
+        Ok(Self { data, size: header.size(), fullbox_offset, version })
     }
 
     /// Returns the underlying byte slice.
@@ -128,18 +120,11 @@ impl<'a> ItemReferenceBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.fullbox_offset + 4..])
-    }
 }
 
 impl<'a> ItemReferenceBox for ItemReferenceBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
-        self.data.len() as u64
+        self.size
     }
 
     fn box_type(&self) -> BoxCode {
@@ -153,21 +138,12 @@ impl<'a> ItemReferenceBox for ItemReferenceBoxView<'a> {
     fn flags(&self) -> u32 {
         BigEndian::read_u24(&self.data[self.fullbox_offset + 1..self.fullbox_offset + 4])
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for ItemReferenceBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let child_types: Vec<_> = self
-            .children()
-            .map(|c| String::from_utf8_lossy(&c.header().box_type_bytes()).to_string())
-            .collect();
         f.debug_struct("ItemReferenceBoxView")
             .field("version", &self.version())
-            .field("reference_types", &child_types)
             .finish()
     }
 }
@@ -212,8 +188,6 @@ impl ItemReferenceBoxOwned {
 }
 
 impl ItemReferenceBox for ItemReferenceBoxOwned {
-    type Child<'a> = &'a ItemReferenceChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -229,23 +203,24 @@ impl ItemReferenceBox for ItemReferenceBoxOwned {
     fn flags(&self) -> u32 {
         self.flags
     }
+}
 
-    fn children(&self) -> impl Iterator<Item = &ItemReferenceChild> {
-        self.children.iter()
+impl BuildBox for ItemReferenceBoxOwned {
+    fn build(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        let view = ItemReferenceBoxView::new(iter.load_box(info))?;
+        let children = build_children(iter, info)?;
+        Ok(Self {
+            flags: view.flags(),
+            version: view.version(),
+            children,
+        })
     }
 }
 
-impl<T: ItemReferenceBox> From<&T> for ItemReferenceBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            flags: source.flags(),
-            version: source.version(),
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
-
-crate::boxes::container_box!(ItemReferenceBoxView);
+crate::boxes::container_box!(ItemReferenceBoxView, 4);
 
 #[cfg(test)]
 mod tests {
@@ -272,7 +247,7 @@ mod tests {
     fn roundtrip() {
         let data = make_iref_empty();
         let view = ItemReferenceBoxView::new(&data).unwrap();
-        let owned = ItemReferenceBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<ItemReferenceBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

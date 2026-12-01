@@ -19,7 +19,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -111,7 +111,7 @@ impl<'a> FDSessionGroupBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 2)?;
+        header.validate(data, BOX_TYPE, 2, SizeCheck::Exact)?;
         let header_size = header.header_size as usize;
 
         let num_session_groups = BigEndian::read_u16(&data[header_size..header_size + 2]);
@@ -234,7 +234,7 @@ impl<T: FDSessionGroupBox> From<&T> for FDSessionGroupBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(FDSessionGroupBoxView);
+crate::boxes::leaf_box!(FDSessionGroupBoxView, FDSessionGroupBoxOwned);
 
 #[cfg(test)]
 mod tests {

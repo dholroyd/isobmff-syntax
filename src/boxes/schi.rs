@@ -8,10 +8,12 @@
 //! }
 //! ```
 
-use crate::boxes::tenc::{self, TrackEncryptionBox as _, TrackEncryptionBoxOwned, TrackEncryptionBoxView};
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::boxes::tenc::{self, TrackEncryptionBox as _, TrackEncryptionBoxOwned};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -53,39 +55,25 @@ impl SchemeInformationChild {
     }
 }
 
-impl From<RawBox<'_>> for SchemeInformationChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            tenc::BOX_TYPE => match TrackEncryptionBoxView::new(raw.data()) {
-                Ok(v) => Self::Tenc(TrackEncryptionBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for SchemeInformationChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            tenc::BOX_TYPE => typed(iter, info, Self::Tenc),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&SchemeInformationChild> for SchemeInformationChild {
-    fn from(source: &SchemeInformationChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing SchemeInformationBox data.
 pub trait SchemeInformationBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<SchemeInformationChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw SchemeInformationBox bytes.
@@ -99,7 +87,7 @@ impl<'a> SchemeInformationBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
         Ok(Self { data, header })
     }
 
@@ -108,24 +96,9 @@ impl<'a> SchemeInformationBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    #[inline]
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header.header_size as usize..])
-    }
-
-    /// Returns the TrackEncryptionBox child, if present.
-    pub fn tenc(&self) -> Option<TrackEncryptionBoxView<'a>> {
-        self.children()
-            .find_as::<TrackEncryptionBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> SchemeInformationBox for SchemeInformationBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
         self.header.size
     }
@@ -133,21 +106,12 @@ impl<'a> SchemeInformationBox for SchemeInformationBoxView<'a> {
     fn box_type(&self) -> BoxCode {
         self.header.box_type
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for SchemeInformationBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let child_types: Vec<_> = self
-            .children()
-            .map(|c| String::from_utf8_lossy(&c.header().box_type_bytes()).to_string())
-            .collect();
         f.debug_struct("SchemeInformationBoxView")
             .field("box_size", &self.box_size())
-            .field("children", &child_types)
             .finish()
     }
 }
@@ -196,8 +160,6 @@ impl SchemeInformationBoxOwned {
 }
 
 impl SchemeInformationBox for SchemeInformationBoxOwned {
-    type Child<'a> = &'a SchemeInformationChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -205,19 +167,9 @@ impl SchemeInformationBox for SchemeInformationBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &SchemeInformationChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: SchemeInformationBox> From<&T> for SchemeInformationBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(SchemeInformationBoxView, SchemeInformationBoxOwned);
 
 crate::boxes::container_box!(SchemeInformationBoxView);
 
@@ -242,7 +194,7 @@ mod tests {
         data.extend_from_slice(b"schi");
 
         let view = SchemeInformationBoxView::new(&data).unwrap();
-        let owned = SchemeInformationBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<SchemeInformationBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

@@ -40,21 +40,26 @@
 
 #[deny(unsafe_code)]
 pub mod boxes;
+pub mod build;
 pub mod container;
 pub mod entries;
 pub mod error;
 pub mod header;
+pub mod layout;
 #[doc(hidden)]
 pub mod macros;
 pub mod streaming;
+mod walker;
 pub mod types;
 
 // Re-export commonly used types
 pub use boxes::mvhd::{MovieHeaderBox, MovieHeaderBoxOwned, MovieHeaderBoxView};
-pub use container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox, TypedBoxView};
+pub use container::{ChildBox, OpaqueBoxOwned, RawBox, TypedBoxView};
 pub use error::{BoxReadError, ParseError};
 pub use streaming::{BoxInfo, BoxSize, SliceBoxIterator, StreamingBoxIterator};
-pub use header::{BoxHeader, FullBoxHeader};
+pub use header::{BoxHeader, FullBoxHeader, SizeCheck};
+pub use build::BuildBox;
+pub use layout::{BoxContext, FileBrand};
 pub use types::{
     FixedPoint16_16, FixedPoint2_30, FixedPoint8_8, IsoLanguageCode, Matrix, Mp4Timestamp,
     NullTerminatedString, UFixedPoint16_16,

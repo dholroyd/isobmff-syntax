@@ -13,9 +13,11 @@
 //! }
 //! ```
 
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildBox, BuildChild, build_children, opaque};
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -53,25 +55,17 @@ impl SRTPProcessChild {
     }
 }
 
-impl From<RawBox<'_>> for SRTPProcessChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        Self::Other(OpaqueBoxOwned::from_raw_box(&raw))
-    }
-}
-
-impl From<&SRTPProcessChild> for SRTPProcessChild {
-    fn from(source: &SRTPProcessChild) -> Self {
-        source.clone()
+impl BuildChild for SRTPProcessChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        Ok(Self::Other(opaque(iter, info)))
     }
 }
 
 /// Common interface for accessing SRTPProcessBox data.
 pub trait SRTPProcessBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<SRTPProcessChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
@@ -95,29 +89,25 @@ pub trait SRTPProcessBox {
 
     /// Returns the RTCP integrity algorithm.
     fn integrity_algorithm_rtcp(&self) -> u32;
-
-    /// Returns an iterator over child boxes (SchemeTypeBox + SchemeInformationBox).
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw SRTPProcessBox bytes.
 #[derive(Clone, Copy)]
 pub struct SRTPProcessBoxView<'a> {
     data: &'a [u8],
+    size: u64,
     fullbox_offset: usize,
-    children_offset: usize,
 }
 
 impl<'a> SRTPProcessBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 16)?;
-        let children_offset = fullbox_offset + 4 + 16; // version/flags + 4 algorithm fields
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 16, SizeCheck::Prefix)?;
         Ok(Self {
             data,
+            size: header.size(),
             fullbox_offset,
-            children_offset,
         })
     }
 
@@ -126,18 +116,11 @@ impl<'a> SRTPProcessBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.children_offset..])
-    }
 }
 
 impl<'a> SRTPProcessBox for SRTPProcessBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
-        self.data.len() as u64
+        self.size
     }
 
     fn box_type(&self) -> BoxCode {
@@ -170,10 +153,6 @@ impl<'a> SRTPProcessBox for SRTPProcessBoxView<'a> {
     fn integrity_algorithm_rtcp(&self) -> u32 {
         let o = self.fullbox_offset + 16;
         BigEndian::read_u32(&self.data[o..o + 4])
-    }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
     }
 }
 
@@ -233,8 +212,6 @@ impl SRTPProcessBoxOwned {
 }
 
 impl SRTPProcessBox for SRTPProcessBoxOwned {
-    type Child<'a> = &'a SRTPProcessChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -266,26 +243,27 @@ impl SRTPProcessBox for SRTPProcessBoxOwned {
     fn integrity_algorithm_rtcp(&self) -> u32 {
         self.integrity_algorithm_rtcp
     }
+}
 
-    fn children(&self) -> impl Iterator<Item = &SRTPProcessChild> {
-        self.children.iter()
+impl BuildBox for SRTPProcessBoxOwned {
+    fn build(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        let view = SRTPProcessBoxView::new(iter.load_box(info))?;
+        let children = build_children(iter, info)?;
+        Ok(Self {
+            flags: view.flags(),
+            encryption_algorithm_rtp: view.encryption_algorithm_rtp(),
+            encryption_algorithm_rtcp: view.encryption_algorithm_rtcp(),
+            integrity_algorithm_rtp: view.integrity_algorithm_rtp(),
+            integrity_algorithm_rtcp: view.integrity_algorithm_rtcp(),
+            children,
+        })
     }
 }
 
-impl<T: SRTPProcessBox> From<&T> for SRTPProcessBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            flags: source.flags(),
-            encryption_algorithm_rtp: source.encryption_algorithm_rtp(),
-            encryption_algorithm_rtcp: source.encryption_algorithm_rtcp(),
-            integrity_algorithm_rtp: source.integrity_algorithm_rtp(),
-            integrity_algorithm_rtcp: source.integrity_algorithm_rtcp(),
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
-
-crate::boxes::container_box!(SRTPProcessBoxView);
+crate::boxes::container_box!(SRTPProcessBoxView, 20);
 
 #[cfg(test)]
 mod tests {
@@ -318,7 +296,7 @@ mod tests {
     fn roundtrip() {
         let data = make_srpp();
         let view = SRTPProcessBoxView::new(&data).unwrap();
-        let owned = SRTPProcessBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<SRTPProcessBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

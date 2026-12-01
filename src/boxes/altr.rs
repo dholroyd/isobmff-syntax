@@ -14,7 +14,7 @@
 
 use crate::entries::FixedSizeEntries;
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -58,7 +58,7 @@ impl<'a> AlternativeEntityGroupBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 8)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 8, SizeCheck::Exact)?;
 
         let num_entities = BigEndian::read_u32(&data[fullbox_offset + 8..fullbox_offset + 12]);
         let entity_entries = FixedSizeEntries::new(&data[fullbox_offset + 12..], num_entities)?;
@@ -205,7 +205,7 @@ impl<T: AlternativeEntityGroupBox> From<&T> for AlternativeEntityGroupBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(AlternativeEntityGroupBoxView);
+crate::boxes::leaf_box!(AlternativeEntityGroupBoxView, AlternativeEntityGroupBoxOwned);
 
 #[cfg(test)]
 mod tests {

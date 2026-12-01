@@ -28,7 +28,7 @@
 //! ```
 
 use crate::error::{ParseError, validate_entry_count};
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -105,7 +105,7 @@ impl<'a> TrackFragmentRandomAccessBoxView<'a> {
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
         let version = header.version;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 12)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 12, SizeCheck::Exact)?;
 
         let lengths_offset = fullbox_offset + 8;
         let lengths = BigEndian::read_u32(&data[lengths_offset..lengths_offset + 4]);
@@ -412,7 +412,7 @@ impl<T: TrackFragmentRandomAccessBox> From<&T> for TrackFragmentRandomAccessBoxO
     }
 }
 
-crate::boxes::leaf_box!(TrackFragmentRandomAccessBoxView);
+crate::boxes::leaf_box!(TrackFragmentRandomAccessBoxView, TrackFragmentRandomAccessBoxOwned);
 
 #[cfg(test)]
 mod tests {

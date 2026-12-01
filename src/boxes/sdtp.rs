@@ -15,7 +15,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -154,7 +154,7 @@ impl<'a> SampleDependencyTypeBoxView<'a> {
     /// the associated sample table (stsz/stz2).
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 0)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 0, SizeCheck::Exact)?;
         // The sample count is payload_size (one byte per sample)
         let sample_count = data.len() - fullbox_offset - 4;
         Ok(Self { data, fullbox_offset, sample_count })
@@ -290,7 +290,7 @@ impl<T: SampleDependencyTypeBox> From<&T> for SampleDependencyTypeBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(SampleDependencyTypeBoxView);
+crate::boxes::leaf_box!(SampleDependencyTypeBoxView, SampleDependencyTypeBoxOwned);
 
 #[cfg(test)]
 mod tests {

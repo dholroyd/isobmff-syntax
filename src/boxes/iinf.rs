@@ -15,11 +15,13 @@
 //! ```
 
 use crate::boxes::infe::{
-    self, ItemInfoEntryBox as _, ItemInfoEntryBoxOwned, ItemInfoEntryBoxView,
+    self, ItemInfoEntryBox as _, ItemInfoEntryBoxOwned,
 };
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildBox, BuildChild, build_children, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -62,31 +64,20 @@ impl ItemInfoChild {
     }
 }
 
-impl From<RawBox<'_>> for ItemInfoChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            infe::BOX_TYPE => match ItemInfoEntryBoxView::new(raw.data()) {
-                Ok(v) => Self::Infe(ItemInfoEntryBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for ItemInfoChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            infe::BOX_TYPE => typed(iter, info, Self::Infe),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&ItemInfoChild> for ItemInfoChild {
-    fn from(source: &ItemInfoChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing ItemInfoBox data.
 pub trait ItemInfoBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<ItemInfoChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
@@ -101,19 +92,16 @@ pub trait ItemInfoBox {
 
     /// Returns the entry count.
     fn entry_count(&self) -> u32;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw ItemInfoBox bytes.
 #[derive(Clone, Copy)]
 pub struct ItemInfoBoxView<'a> {
     data: &'a [u8],
+    size: u64,
     fullbox_offset: usize,
     version: u8,
     entry_count: u32,
-    children_offset: usize,
 }
 
 impl<'a> ItemInfoBoxView<'a> {
@@ -122,7 +110,7 @@ impl<'a> ItemInfoBoxView<'a> {
         let header = FullBoxHeader::parse(data, data.len())?;
         let version = header.version;
         let entry_count_size = if version == 0 { 2 } else { 4 };
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, entry_count_size)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, entry_count_size, SizeCheck::Prefix)?;
 
         let entry_count_offset = fullbox_offset + 4;
         let entry_count = if version == 0 {
@@ -131,14 +119,12 @@ impl<'a> ItemInfoBoxView<'a> {
             BigEndian::read_u32(&data[entry_count_offset..entry_count_offset + 4])
         };
 
-        let children_offset = fullbox_offset + 4 + entry_count_size;
-
         Ok(Self {
             data,
+            size: header.size(),
             fullbox_offset,
             version,
             entry_count,
-            children_offset,
         })
     }
 
@@ -147,30 +133,11 @@ impl<'a> ItemInfoBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.children_offset..])
-    }
-
-    /// Returns all infe child boxes.
-    pub fn infe_boxes(&self) -> Vec<RawBox<'a>> {
-        self.children().filter_by_type(BoxCode::INFE)
-    }
-
-    /// Returns an iterator over ItemInfoEntryBox children.
-    pub fn infe_iter(&self) -> impl Iterator<Item = ItemInfoEntryBoxView<'a>> {
-        self.children()
-            .filter_as::<ItemInfoEntryBoxView>()
-            .filter_map(Result::ok)
-    }
 }
 
 impl<'a> ItemInfoBox for ItemInfoBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
-        self.data.len() as u64
+        self.size
     }
 
     fn box_type(&self) -> BoxCode {
@@ -187,10 +154,6 @@ impl<'a> ItemInfoBox for ItemInfoBoxView<'a> {
 
     fn entry_count(&self) -> u32 {
         self.entry_count
-    }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
     }
 }
 
@@ -267,8 +230,6 @@ impl ItemInfoBoxOwned {
 }
 
 impl ItemInfoBox for ItemInfoBoxOwned {
-    type Child<'a> = &'a ItemInfoChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -288,22 +249,36 @@ impl ItemInfoBox for ItemInfoBoxOwned {
     fn entry_count(&self) -> u32 {
         self.children.len() as u32
     }
+}
 
-    fn children(&self) -> impl Iterator<Item = &ItemInfoChild> {
-        self.children.iter()
+impl BuildBox for ItemInfoBoxOwned {
+    fn build(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        let view = ItemInfoBoxView::new(iter.load_box(info))?;
+        let children = build_children(iter, info)?;
+        Ok(Self {
+            flags: view.flags(),
+            children,
+        })
     }
 }
 
-impl<T: ItemInfoBox> From<&T> for ItemInfoBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            flags: source.flags(),
-            children: source.children().map(Into::into).collect(),
-        }
+impl crate::boxes::ChildLayout for ItemInfoBoxView<'_> {
+    fn children_offset(
+        payload: &[u8],
+        _ctx: &crate::layout::BoxContext,
+    ) -> Result<Option<usize>, ParseError> {
+        // version/flags, then a 16-bit entry_count in version 0 or 32-bit otherwise.
+        let version = *payload.first().ok_or(ParseError::BufferTooShort {
+            expected: 4,
+            found: 0,
+        })?;
+        let offset = if version == 0 { 6 } else { 8 };
+        crate::layout::fixed_offset(payload, offset).map(Some)
     }
 }
-
-crate::boxes::container_box!(ItemInfoBoxView);
 
 #[cfg(test)]
 mod tests {
@@ -332,7 +307,7 @@ mod tests {
     fn roundtrip_v0() {
         let data = make_iinf_v0_empty();
         let view = ItemInfoBoxView::new(&data).unwrap();
-        let owned = ItemInfoBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<ItemInfoBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

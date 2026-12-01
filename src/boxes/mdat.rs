@@ -10,7 +10,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -46,7 +46,7 @@ impl<'a> MediaDataBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Exact)?;
         Ok(Self { data, header })
     }
 
@@ -195,7 +195,7 @@ impl MediaDataBoxRef {
     }
 }
 
-crate::boxes::leaf_box!(MediaDataBoxView);
+crate::boxes::leaf_box!(MediaDataBoxView, MediaDataBoxOwned);
 
 #[cfg(test)]
 mod tests {

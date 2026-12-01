@@ -13,7 +13,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::{BoxCode, BrandCode};
 use std::io::{self, Write};
@@ -56,7 +56,7 @@ impl<'a> FileTypeBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 8)?;
+        header.validate(data, BOX_TYPE, 8, SizeCheck::Exact)?;
 
         // Check that remaining bytes are a multiple of 4 (for compatible brands)
         let min_size = header.header_size as usize + 8;
@@ -221,7 +221,7 @@ impl<T: FileTypeBox> From<&T> for FileTypeBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(FileTypeBoxView);
+crate::boxes::leaf_box!(FileTypeBoxView, FileTypeBoxOwned);
 
 #[cfg(test)]
 mod tests {

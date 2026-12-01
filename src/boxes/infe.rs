@@ -36,7 +36,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::{BoxCode, FourCC};
 use std::io::{self, Write};
@@ -137,7 +137,7 @@ impl<'a> ItemInfoEntryBoxView<'a> {
             2 => 8,     // item_id(2) + protection_index(2) + item_type(4)
             _ => 10,    // item_id(4) + protection_index(2) + item_type(4)
         };
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, min_payload)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, min_payload, SizeCheck::Exact)?;
 
         // Validate null-terminated strings
         let item_name_start = match version {
@@ -515,7 +515,7 @@ impl<T: ItemInfoEntryBox> From<&T> for ItemInfoEntryBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(ItemInfoEntryBoxView);
+crate::boxes::leaf_box!(ItemInfoEntryBoxView, ItemInfoEntryBoxOwned);
 
 #[cfg(test)]
 mod tests {

@@ -39,7 +39,7 @@
 //! - 3 → 32 bits
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::{BoxCode, FourCC};
 use std::io::{self, Write};
@@ -472,7 +472,7 @@ impl<'a> CompactSampleToGroupBoxView<'a> {
         let flags = header.flags;
         let has_gtp = flags & 0x04 != 0; // bit 2
         let min_payload = 4 + if has_gtp { 4 } else { 0 } + 4;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, min_payload)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, min_payload, SizeCheck::Exact)?;
 
         let pattern_count_offset = fullbox_offset + 4 + 4 + if has_gtp { 4 } else { 0 };
         let pattern_count = BigEndian::read_u32(&data[pattern_count_offset..pattern_count_offset + 4]);
@@ -725,7 +725,7 @@ impl TryFrom<&CompactSampleToGroupBoxView<'_>> for CompactSampleToGroupBoxOwned 
     }
 }
 
-crate::boxes::leaf_box!(CompactSampleToGroupBoxView);
+crate::boxes::leaf_box!(CompactSampleToGroupBoxView, CompactSampleToGroupBoxOwned);
 
 #[cfg(test)]
 mod tests {

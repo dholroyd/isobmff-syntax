@@ -16,7 +16,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -62,7 +62,7 @@ impl<'a> CompactSampleSizeBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 8)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 8, SizeCheck::Exact)?;
         let field_size = data[fullbox_offset + 7];
         let sample_count = BigEndian::read_u32(&data[fullbox_offset + 8..fullbox_offset + 12]);
         let sizes_offset = fullbox_offset + 12;
@@ -297,7 +297,7 @@ impl<T: CompactSampleSizeBox> From<&T> for CompactSampleSizeBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(CompactSampleSizeBoxView);
+crate::boxes::leaf_box!(CompactSampleSizeBoxView, CompactSampleSizeBoxOwned);
 
 #[cfg(test)]
 mod tests {

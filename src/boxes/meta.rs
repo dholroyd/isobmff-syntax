@@ -19,20 +19,22 @@
 //! }
 //! ```
 
-use crate::boxes::bxml::{self, BinaryXmlBox as _, BinaryXmlBoxOwned, BinaryXmlBoxView};
-use crate::boxes::dinf::{self, DataInformationBox as _, DataInformationBoxOwned, DataInformationBoxView};
-use crate::boxes::hdlr::{self, HandlerReferenceBox as _, HandlerReferenceBoxOwned, HandlerReferenceBoxView};
-use crate::boxes::idat::{self, ItemDataBox as _, ItemDataBoxOwned, ItemDataBoxView};
-use crate::boxes::iinf::{self, ItemInfoBox as _, ItemInfoBoxOwned, ItemInfoBoxView};
-use crate::boxes::iloc::{self, ItemLocationBox as _, ItemLocationBoxOwned, ItemLocationBoxView};
-use crate::boxes::ipro::{self, ItemProtectionBox as _, ItemProtectionBoxOwned, ItemProtectionBoxView};
-use crate::boxes::iprp::{self, ItemPropertiesBox as _, ItemPropertiesBoxOwned, ItemPropertiesBoxView};
-use crate::boxes::iref::{self, ItemReferenceBox as _, ItemReferenceBoxOwned, ItemReferenceBoxView};
-use crate::boxes::pitm::{self, PrimaryItemBox as _, PrimaryItemBoxOwned, PrimaryItemBoxView};
-use crate::boxes::xml::{self, XmlBox as _, XmlBoxOwned, XmlBoxView};
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::boxes::bxml::{self, BinaryXmlBox as _, BinaryXmlBoxOwned};
+use crate::boxes::dinf::{self, DataInformationBox as _, DataInformationBoxOwned};
+use crate::boxes::hdlr::{self, HandlerReferenceBox as _, HandlerReferenceBoxOwned};
+use crate::boxes::idat::{self, ItemDataBox as _, ItemDataBoxOwned};
+use crate::boxes::iinf::{self, ItemInfoBox as _, ItemInfoBoxOwned};
+use crate::boxes::iloc::{self, ItemLocationBox as _, ItemLocationBoxOwned};
+use crate::boxes::ipro::{self, ItemProtectionBox as _, ItemProtectionBoxOwned};
+use crate::boxes::iprp::{self, ItemPropertiesBox as _, ItemPropertiesBoxOwned};
+use crate::boxes::iref::{self, ItemReferenceBox as _, ItemReferenceBoxOwned};
+use crate::boxes::pitm::{self, PrimaryItemBox as _, PrimaryItemBoxOwned};
+use crate::boxes::xml::{self, XmlBox as _, XmlBoxOwned};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildBox, BuildChild, build_children, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -125,73 +127,30 @@ impl MetadataChild {
     }
 }
 
-impl From<RawBox<'_>> for MetadataChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            hdlr::BOX_TYPE => match HandlerReferenceBoxView::new(raw.data()) {
-                Ok(v) => Self::Hdlr(HandlerReferenceBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            dinf::BOX_TYPE => match DataInformationBoxView::new(raw.data()) {
-                Ok(v) => Self::Dinf(DataInformationBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            iloc::BOX_TYPE => match ItemLocationBoxView::new(raw.data())
-                .and_then(|v| ItemLocationBoxOwned::try_from(&v))
-            {
-                Ok(owned) => Self::Iloc(owned),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            ipro::BOX_TYPE => match ItemProtectionBoxView::new(raw.data()) {
-                Ok(v) => Self::Ipro(ItemProtectionBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            iinf::BOX_TYPE => match ItemInfoBoxView::new(raw.data()) {
-                Ok(v) => Self::Iinf(ItemInfoBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            iref::BOX_TYPE => match ItemReferenceBoxView::new(raw.data()) {
-                Ok(v) => Self::Iref(ItemReferenceBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            iprp::BOX_TYPE => match ItemPropertiesBoxView::new(raw.data()) {
-                Ok(v) => Self::Iprp(ItemPropertiesBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            idat::BOX_TYPE => match ItemDataBoxView::new(raw.data()) {
-                Ok(v) => Self::Idat(ItemDataBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            pitm::BOX_TYPE => match PrimaryItemBoxView::new(raw.data()) {
-                Ok(v) => Self::Pitm(PrimaryItemBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            bxml::BOX_TYPE => match BinaryXmlBoxView::new(raw.data()) {
-                Ok(v) => Self::Bxml(BinaryXmlBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            xml::BOX_TYPE => match XmlBoxView::new(raw.data()) {
-                Ok(v) => Self::Xml(XmlBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for MetadataChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            hdlr::BOX_TYPE => typed(iter, info, Self::Hdlr),
+            dinf::BOX_TYPE => typed(iter, info, Self::Dinf),
+            iloc::BOX_TYPE => typed(iter, info, Self::Iloc),
+            ipro::BOX_TYPE => typed(iter, info, Self::Ipro),
+            iinf::BOX_TYPE => typed(iter, info, Self::Iinf),
+            iref::BOX_TYPE => typed(iter, info, Self::Iref),
+            iprp::BOX_TYPE => typed(iter, info, Self::Iprp),
+            idat::BOX_TYPE => typed(iter, info, Self::Idat),
+            pitm::BOX_TYPE => typed(iter, info, Self::Pitm),
+            bxml::BOX_TYPE => typed(iter, info, Self::Bxml),
+            xml::BOX_TYPE => typed(iter, info, Self::Xml),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&MetadataChild> for MetadataChild {
-    fn from(source: &MetadataChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing MetadataBox data.
 pub trait MetadataBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<MetadataChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
@@ -203,15 +162,13 @@ pub trait MetadataBox {
 
     /// Returns the flags.
     fn flags(&self) -> u32;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw MetadataBox bytes.
 #[derive(Clone, Copy)]
 pub struct MetadataBoxView<'a> {
     data: &'a [u8],
+    size: u64,
     fullbox_offset: usize,
 }
 
@@ -219,8 +176,8 @@ impl<'a> MetadataBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 0)?;
-        Ok(Self { data, fullbox_offset })
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 0, SizeCheck::Prefix)?;
+        Ok(Self { data, size: header.size(), fullbox_offset })
     }
 
     /// Returns the underlying byte slice.
@@ -228,96 +185,11 @@ impl<'a> MetadataBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    #[inline]
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.fullbox_offset + 4..])
-    }
-
-    /// Returns the HandlerReferenceBox child, if present.
-    pub fn hdlr(&self) -> Option<HandlerReferenceBoxView<'a>> {
-        self.children()
-            .find_as::<HandlerReferenceBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the DataInformationBox child, if present.
-    pub fn dinf(&self) -> Option<DataInformationBoxView<'a>> {
-        self.children()
-            .find_as::<DataInformationBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the ItemLocationBox child, if present.
-    pub fn iloc(&self) -> Option<ItemLocationBoxView<'a>> {
-        self.children()
-            .find_as::<ItemLocationBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the ItemProtectionBox child, if present.
-    pub fn ipro(&self) -> Option<ItemProtectionBoxView<'a>> {
-        self.children()
-            .find_as::<ItemProtectionBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the ItemInfoBox child, if present.
-    pub fn iinf(&self) -> Option<ItemInfoBoxView<'a>> {
-        self.children()
-            .find_as::<ItemInfoBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the ItemReferenceBox child, if present.
-    pub fn iref(&self) -> Option<ItemReferenceBoxView<'a>> {
-        self.children()
-            .find_as::<ItemReferenceBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the ItemPropertiesBox child, if present.
-    pub fn iprp(&self) -> Option<ItemPropertiesBoxView<'a>> {
-        self.children()
-            .find_as::<ItemPropertiesBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the ItemDataBox child, if present.
-    pub fn idat(&self) -> Option<ItemDataBoxView<'a>> {
-        self.children()
-            .find_as::<ItemDataBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the PrimaryItemBox child, if present.
-    pub fn pitm(&self) -> Option<PrimaryItemBoxView<'a>> {
-        self.children()
-            .find_as::<PrimaryItemBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the BinaryXmlBox child, if present.
-    pub fn bxml(&self) -> Option<BinaryXmlBoxView<'a>> {
-        self.children()
-            .find_as::<BinaryXmlBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the XmlBox child, if present.
-    pub fn xml(&self) -> Option<XmlBoxView<'a>> {
-        self.children()
-            .find_as::<XmlBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> MetadataBox for MetadataBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
-        self.data.len() as u64
+        self.size
     }
 
     fn box_type(&self) -> BoxCode {
@@ -331,22 +203,13 @@ impl<'a> MetadataBox for MetadataBoxView<'a> {
     fn flags(&self) -> u32 {
         BigEndian::read_u24(&self.data[self.fullbox_offset + 1..self.fullbox_offset + 4])
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for MetadataBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let child_types: Vec<_> = self
-            .children()
-            .map(|c| String::from_utf8_lossy(&c.header().box_type_bytes()).to_string())
-            .collect();
         f.debug_struct("MetadataBoxView")
             .field("box_size", &self.box_size())
             .field("version", &self.version())
-            .field("children", &child_types)
             .finish()
     }
 }
@@ -530,8 +393,6 @@ impl MetadataBoxOwned {
 }
 
 impl MetadataBox for MetadataBoxOwned {
-    type Child<'a> = &'a MetadataChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -547,22 +408,23 @@ impl MetadataBox for MetadataBoxOwned {
     fn flags(&self) -> u32 {
         self.flags
     }
+}
 
-    fn children(&self) -> impl Iterator<Item = &MetadataChild> {
-        self.children.iter()
+impl BuildBox for MetadataBoxOwned {
+    fn build(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        let view = MetadataBoxView::new(iter.load_box(info))?;
+        let children = build_children(iter, info)?;
+        Ok(Self {
+            flags: view.flags(),
+            children,
+        })
     }
 }
 
-impl<T: MetadataBox> From<&T> for MetadataBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            flags: source.flags(),
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
-
-crate::boxes::container_box!(MetadataBoxView);
+crate::boxes::container_box!(MetadataBoxView, 4);
 
 #[cfg(test)]
 mod tests {
@@ -590,7 +452,7 @@ mod tests {
         data.extend_from_slice(&[0, 0, 0]);
 
         let view = MetadataBoxView::new(&data).unwrap();
-        let owned = MetadataBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<MetadataBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

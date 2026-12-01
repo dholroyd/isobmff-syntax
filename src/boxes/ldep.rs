@@ -12,7 +12,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -46,7 +46,7 @@ impl<'a> TierDependencyBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 2)?;
+        header.validate(data, BOX_TYPE, 2, SizeCheck::Exact)?;
         let header_size = header.header_size as usize;
 
         let num_tier_dependencies = BigEndian::read_u16(&data[header_size..header_size + 2]);
@@ -172,7 +172,7 @@ impl<T: TierDependencyBox> From<&T> for TierDependencyBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(TierDependencyBoxView);
+crate::boxes::leaf_box!(TierDependencyBoxView, TierDependencyBoxOwned);
 
 #[cfg(test)]
 mod tests {

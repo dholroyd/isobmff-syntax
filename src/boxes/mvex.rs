@@ -8,17 +8,19 @@
 //! ```
 
 use crate::boxes::leva::{
-    self, LevelAssignmentBox as _, LevelAssignmentBoxOwned, LevelAssignmentBoxView,
+    self, LevelAssignmentBox as _, LevelAssignmentBoxOwned,
 };
 use crate::boxes::mehd::{
-    self, MovieExtendsHeaderBox as _, MovieExtendsHeaderBoxOwned, MovieExtendsHeaderBoxView,
+    self, MovieExtendsHeaderBox as _, MovieExtendsHeaderBoxOwned,
 };
 use crate::boxes::trex::{
-    self, TrackExtendsBox as _, TrackExtendsBoxOwned, TrackExtendsBoxView,
+    self, TrackExtendsBox as _, TrackExtendsBoxOwned,
 };
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -70,50 +72,27 @@ impl MovieExtendsChild {
     }
 }
 
-impl From<RawBox<'_>> for MovieExtendsChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            mehd::BOX_TYPE => match MovieExtendsHeaderBoxView::new(raw.data()) {
-                Ok(v) => Self::Mehd(MovieExtendsHeaderBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            trex::BOX_TYPE => match TrackExtendsBoxView::new(raw.data()) {
-                Ok(v) => Self::Trex(TrackExtendsBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            leva::BOX_TYPE => match LevelAssignmentBoxView::new(raw.data()) {
-                Ok(v) => match LevelAssignmentBoxOwned::try_from(&v) {
-                    Ok(owned) => Self::Leva(owned),
-                    Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-                },
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for MovieExtendsChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            mehd::BOX_TYPE => typed(iter, info, Self::Mehd),
+            trex::BOX_TYPE => typed(iter, info, Self::Trex),
+            leva::BOX_TYPE => typed(iter, info, Self::Leva),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&MovieExtendsChild> for MovieExtendsChild {
-    fn from(source: &MovieExtendsChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing MovieExtendsBox data.
 pub trait MovieExtendsBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<MovieExtendsChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw MovieExtendsBox bytes.
@@ -127,7 +106,7 @@ impl<'a> MovieExtendsBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
         Ok(Self { data, header })
     }
 
@@ -136,48 +115,15 @@ impl<'a> MovieExtendsBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    #[inline]
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header.header_size as usize..])
-    }
-
-    /// Returns the first MovieExtendsHeaderBox child, if present.
-    pub fn mehd(&self) -> Option<MovieExtendsHeaderBoxView<'a>> {
-        self.children()
-            .find_as::<MovieExtendsHeaderBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns an iterator over TrackExtendsBox children.
-    pub fn trex(&self) -> impl Iterator<Item = TrackExtendsBoxView<'a>> {
-        self.children()
-            .filter_as::<TrackExtendsBoxView>()
-            .filter_map(Result::ok)
-    }
-
-    /// Returns the first LevelAssignmentBox child, if present.
-    pub fn leva(&self) -> Option<LevelAssignmentBoxView<'a>> {
-        self.children()
-            .find_as::<LevelAssignmentBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> MovieExtendsBox for MovieExtendsBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
         self.header.size
     }
 
     fn box_type(&self) -> BoxCode {
         self.header.box_type
-    }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
     }
 }
 
@@ -260,8 +206,6 @@ impl MovieExtendsBoxOwned {
 }
 
 impl MovieExtendsBox for MovieExtendsBoxOwned {
-    type Child<'a> = &'a MovieExtendsChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -269,19 +213,9 @@ impl MovieExtendsBox for MovieExtendsBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &MovieExtendsChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: MovieExtendsBox> From<&T> for MovieExtendsBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(MovieExtendsBoxView, MovieExtendsBoxOwned);
 
 crate::boxes::container_box!(MovieExtendsBoxView);
 

@@ -3,7 +3,7 @@
 //! The AV1 Operating Point Selector Box specifies the operating point for AV1 images.
 
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use byteorder::WriteBytesExt;
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -34,7 +34,7 @@ impl<'a> AV1OperatingPointSelectorBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 1)?;
+        header.validate(data, BOX_TYPE, 1, SizeCheck::Exact)?;
         Ok(Self { data, header_size: header.header_size as usize })
     }
 
@@ -122,7 +122,7 @@ impl<T: AV1OperatingPointSelectorBox> From<&T> for AV1OperatingPointSelectorBoxO
     }
 }
 
-crate::boxes::leaf_box!(AV1OperatingPointSelectorBoxView);
+crate::boxes::leaf_box!(AV1OperatingPointSelectorBoxView, AV1OperatingPointSelectorBoxOwned);
 
 #[cfg(test)]
 mod tests {

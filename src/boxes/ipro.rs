@@ -12,9 +12,11 @@
 //! }
 //! ```
 
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildBox, BuildChild, build_children, opaque};
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -52,25 +54,17 @@ impl ItemProtectionChild {
     }
 }
 
-impl From<RawBox<'_>> for ItemProtectionChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        Self::Other(OpaqueBoxOwned::from_raw_box(&raw))
-    }
-}
-
-impl From<&ItemProtectionChild> for ItemProtectionChild {
-    fn from(source: &ItemProtectionChild) -> Self {
-        source.clone()
+impl BuildChild for ItemProtectionChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        Ok(Self::Other(opaque(iter, info)))
     }
 }
 
 /// Common interface for accessing ItemProtectionBox data.
 pub trait ItemProtectionBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<ItemProtectionChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
@@ -85,32 +79,28 @@ pub trait ItemProtectionBox {
 
     /// Returns the protection count.
     fn protection_count(&self) -> u16;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw ItemProtectionBox bytes.
 #[derive(Clone, Copy)]
 pub struct ItemProtectionBoxView<'a> {
     data: &'a [u8],
+    size: u64,
     fullbox_offset: usize,
     protection_count: u16,
-    children_offset: usize,
 }
 
 impl<'a> ItemProtectionBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 2)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 2, SizeCheck::Prefix)?;
         let protection_count = BigEndian::read_u16(&data[fullbox_offset + 4..fullbox_offset + 6]);
-        let children_offset = fullbox_offset + 6;
         Ok(Self {
             data,
+            size: header.size(),
             fullbox_offset,
             protection_count,
-            children_offset,
         })
     }
 
@@ -119,18 +109,11 @@ impl<'a> ItemProtectionBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.children_offset..])
-    }
 }
 
 impl<'a> ItemProtectionBox for ItemProtectionBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
-        self.data.len() as u64
+        self.size
     }
 
     fn box_type(&self) -> BoxCode {
@@ -147,10 +130,6 @@ impl<'a> ItemProtectionBox for ItemProtectionBoxView<'a> {
 
     fn protection_count(&self) -> u16 {
         self.protection_count
-    }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
     }
 }
 
@@ -198,8 +177,6 @@ impl ItemProtectionBoxOwned {
 }
 
 impl ItemProtectionBox for ItemProtectionBoxOwned {
-    type Child<'a> = &'a ItemProtectionChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -219,22 +196,23 @@ impl ItemProtectionBox for ItemProtectionBoxOwned {
     fn protection_count(&self) -> u16 {
         self.children.len() as u16
     }
+}
 
-    fn children(&self) -> impl Iterator<Item = &ItemProtectionChild> {
-        self.children.iter()
+impl BuildBox for ItemProtectionBoxOwned {
+    fn build(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        let view = ItemProtectionBoxView::new(iter.load_box(info))?;
+        let children = build_children(iter, info)?;
+        Ok(Self {
+            flags: view.flags(),
+            children,
+        })
     }
 }
 
-impl<T: ItemProtectionBox> From<&T> for ItemProtectionBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            flags: source.flags(),
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
-
-crate::boxes::container_box!(ItemProtectionBoxView);
+crate::boxes::container_box!(ItemProtectionBoxView, 6);
 
 #[cfg(test)]
 mod tests {
@@ -263,7 +241,7 @@ mod tests {
     fn roundtrip() {
         let data = make_ipro();
         let view = ItemProtectionBoxView::new(&data).unwrap();
-        let owned = ItemProtectionBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<ItemProtectionBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

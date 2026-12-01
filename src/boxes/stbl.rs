@@ -7,28 +7,30 @@
 //! }
 //! ```
 
-use crate::boxes::co64::{self, ChunkLargeOffsetBox as _, ChunkLargeOffsetBoxOwned, ChunkLargeOffsetBoxView};
-use crate::boxes::cslg::{self, CompositionToDecodeBox as _, CompositionToDecodeBoxOwned, CompositionToDecodeBoxView};
-use crate::boxes::ctts::{self, CompositionTimeToSampleBox as _, CompositionTimeToSampleBoxOwned, CompositionTimeToSampleBoxView};
-use crate::boxes::padb::{self, PaddingBitsBox as _, PaddingBitsBoxOwned, PaddingBitsBoxView};
-use crate::boxes::saio::{self, SampleAuxiliaryInformationOffsetsBox as _, SampleAuxiliaryInformationOffsetsBoxOwned, SampleAuxiliaryInformationOffsetsBoxView};
-use crate::boxes::saiz::{self, SampleAuxiliaryInformationSizesBox as _, SampleAuxiliaryInformationSizesBoxOwned, SampleAuxiliaryInformationSizesBoxView};
-use crate::boxes::sbgp::{self, SampleToGroupBox as _, SampleToGroupBoxOwned, SampleToGroupBoxView};
-use crate::boxes::sdtp::{self, SampleDependencyTypeBox as _, SampleDependencyTypeBoxOwned, SampleDependencyTypeBoxView};
-use crate::boxes::sgpd::{self, SampleGroupDescriptionBox as _, SampleGroupDescriptionBoxOwned, SampleGroupDescriptionBoxView};
-use crate::boxes::stco::{self, ChunkOffsetBox as _, ChunkOffsetBoxOwned, ChunkOffsetBoxView};
-use crate::boxes::stsc::{self, SampleToChunkBox as _, SampleToChunkBoxOwned, SampleToChunkBoxView};
-use crate::boxes::stsd::{self, SampleDescriptionBox as _, SampleDescriptionBoxOwned, SampleDescriptionBoxView};
-use crate::boxes::stdp::{self, DegradationPriorityBox as _, DegradationPriorityBoxOwned, DegradationPriorityBoxView};
-use crate::boxes::stsh::{self, ShadowSyncSampleBox as _, ShadowSyncSampleBoxOwned, ShadowSyncSampleBoxView};
-use crate::boxes::stss::{self, SyncSampleBox as _, SyncSampleBoxOwned, SyncSampleBoxView};
-use crate::boxes::stsz::{self, SampleSizeBox as _, SampleSizeBoxOwned, SampleSizeBoxView};
-use crate::boxes::stts::{self, TimeToSampleBox as _, TimeToSampleBoxOwned, TimeToSampleBoxView};
-use crate::boxes::stz2::{self, CompactSampleSizeBox as _, CompactSampleSizeBoxOwned, CompactSampleSizeBoxView};
-use crate::boxes::subs::{self, SubSampleInformationBox as _, SubSampleInformationBoxOwned, SubSampleInformationBoxView};
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::boxes::co64::{self, ChunkLargeOffsetBox as _, ChunkLargeOffsetBoxOwned};
+use crate::boxes::cslg::{self, CompositionToDecodeBox as _, CompositionToDecodeBoxOwned};
+use crate::boxes::ctts::{self, CompositionTimeToSampleBox as _, CompositionTimeToSampleBoxOwned};
+use crate::boxes::padb::{self, PaddingBitsBox as _, PaddingBitsBoxOwned};
+use crate::boxes::saio::{self, SampleAuxiliaryInformationOffsetsBox as _, SampleAuxiliaryInformationOffsetsBoxOwned};
+use crate::boxes::saiz::{self, SampleAuxiliaryInformationSizesBox as _, SampleAuxiliaryInformationSizesBoxOwned};
+use crate::boxes::sbgp::{self, SampleToGroupBox as _, SampleToGroupBoxOwned};
+use crate::boxes::sdtp::{self, SampleDependencyTypeBox as _, SampleDependencyTypeBoxOwned};
+use crate::boxes::sgpd::{self, SampleGroupDescriptionBox as _, SampleGroupDescriptionBoxOwned};
+use crate::boxes::stco::{self, ChunkOffsetBox as _, ChunkOffsetBoxOwned};
+use crate::boxes::stsc::{self, SampleToChunkBox as _, SampleToChunkBoxOwned};
+use crate::boxes::stsd::{self, SampleDescriptionBox as _, SampleDescriptionBoxOwned};
+use crate::boxes::stdp::{self, DegradationPriorityBox as _, DegradationPriorityBoxOwned};
+use crate::boxes::stsh::{self, ShadowSyncSampleBox as _, ShadowSyncSampleBoxOwned};
+use crate::boxes::stss::{self, SyncSampleBox as _, SyncSampleBoxOwned};
+use crate::boxes::stsz::{self, SampleSizeBox as _, SampleSizeBoxOwned};
+use crate::boxes::stts::{self, TimeToSampleBox as _, TimeToSampleBoxOwned};
+use crate::boxes::stz2::{self, CompactSampleSizeBox as _, CompactSampleSizeBoxOwned};
+use crate::boxes::subs::{self, SubSampleInformationBox as _, SubSampleInformationBoxOwned};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -160,114 +162,43 @@ impl SampleTableChild {
     }
 }
 
-impl From<RawBox<'_>> for SampleTableChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            stsd::BOX_TYPE => match SampleDescriptionBoxView::new(raw.data()) {
-                Ok(v) => Self::Stsd(SampleDescriptionBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            stts::BOX_TYPE => match TimeToSampleBoxView::new(raw.data()) {
-                Ok(v) => Self::Stts(TimeToSampleBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            ctts::BOX_TYPE => match CompositionTimeToSampleBoxView::new(raw.data()) {
-                Ok(v) => Self::Ctts(CompositionTimeToSampleBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            cslg::BOX_TYPE => match CompositionToDecodeBoxView::new(raw.data()) {
-                Ok(v) => Self::Cslg(CompositionToDecodeBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            stsc::BOX_TYPE => match SampleToChunkBoxView::new(raw.data()) {
-                Ok(v) => Self::Stsc(SampleToChunkBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            stsz::BOX_TYPE => match SampleSizeBoxView::new(raw.data()) {
-                Ok(v) => Self::Stsz(SampleSizeBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            stz2::BOX_TYPE => match CompactSampleSizeBoxView::new(raw.data()) {
-                Ok(v) => Self::Stz2(CompactSampleSizeBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            stco::BOX_TYPE => match ChunkOffsetBoxView::new(raw.data()) {
-                Ok(v) => Self::Stco(ChunkOffsetBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            co64::BOX_TYPE => match ChunkLargeOffsetBoxView::new(raw.data()) {
-                Ok(v) => Self::Co64(ChunkLargeOffsetBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            stss::BOX_TYPE => match SyncSampleBoxView::new(raw.data()) {
-                Ok(v) => Self::Stss(SyncSampleBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            stsh::BOX_TYPE => match ShadowSyncSampleBoxView::new(raw.data()) {
-                Ok(v) => Self::Stsh(ShadowSyncSampleBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            padb::BOX_TYPE => match PaddingBitsBoxView::new(raw.data()) {
-                Ok(v) => Self::Padb(PaddingBitsBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            stdp::BOX_TYPE => match DegradationPriorityBoxView::new(raw.data()) {
-                Ok(v) => Self::Stdp(DegradationPriorityBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            sdtp::BOX_TYPE => match SampleDependencyTypeBoxView::new(raw.data()) {
-                Ok(v) => Self::Sdtp(SampleDependencyTypeBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            sbgp::BOX_TYPE => match SampleToGroupBoxView::new(raw.data()) {
-                Ok(v) => Self::Sbgp(SampleToGroupBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            sgpd::BOX_TYPE => match SampleGroupDescriptionBoxView::new(raw.data()) {
-                Ok(v) => Self::Sgpd(SampleGroupDescriptionBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            subs::BOX_TYPE => match SubSampleInformationBoxView::new(raw.data()) {
-                Ok(v) => match SubSampleInformationBoxOwned::try_from(&v) {
-                    Ok(owned) => Self::Subs(owned),
-                    Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-                },
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            saiz::BOX_TYPE => match SampleAuxiliaryInformationSizesBoxView::new(raw.data()) {
-                Ok(v) => Self::Saiz(SampleAuxiliaryInformationSizesBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            saio::BOX_TYPE => match SampleAuxiliaryInformationOffsetsBoxView::new(raw.data()) {
-                Ok(v) => Self::Saio(SampleAuxiliaryInformationOffsetsBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for SampleTableChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            stsd::BOX_TYPE => typed(iter, info, Self::Stsd),
+            stts::BOX_TYPE => typed(iter, info, Self::Stts),
+            ctts::BOX_TYPE => typed(iter, info, Self::Ctts),
+            cslg::BOX_TYPE => typed(iter, info, Self::Cslg),
+            stsc::BOX_TYPE => typed(iter, info, Self::Stsc),
+            stsz::BOX_TYPE => typed(iter, info, Self::Stsz),
+            stz2::BOX_TYPE => typed(iter, info, Self::Stz2),
+            stco::BOX_TYPE => typed(iter, info, Self::Stco),
+            co64::BOX_TYPE => typed(iter, info, Self::Co64),
+            stss::BOX_TYPE => typed(iter, info, Self::Stss),
+            stsh::BOX_TYPE => typed(iter, info, Self::Stsh),
+            padb::BOX_TYPE => typed(iter, info, Self::Padb),
+            stdp::BOX_TYPE => typed(iter, info, Self::Stdp),
+            sdtp::BOX_TYPE => typed(iter, info, Self::Sdtp),
+            sbgp::BOX_TYPE => typed(iter, info, Self::Sbgp),
+            sgpd::BOX_TYPE => typed(iter, info, Self::Sgpd),
+            subs::BOX_TYPE => typed(iter, info, Self::Subs),
+            saiz::BOX_TYPE => typed(iter, info, Self::Saiz),
+            saio::BOX_TYPE => typed(iter, info, Self::Saio),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&SampleTableChild> for SampleTableChild {
-    fn from(source: &SampleTableChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing SampleTableBox data.
 pub trait SampleTableBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<SampleTableChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw SampleTableBox bytes.
@@ -281,7 +212,7 @@ impl<'a> SampleTableBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
         Ok(Self { data, header })
     }
 
@@ -290,150 +221,9 @@ impl<'a> SampleTableBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    #[inline]
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header.header_size as usize..])
-    }
-
-    /// Returns the SampleDescriptionBox child, if present.
-    pub fn stsd(&self) -> Option<SampleDescriptionBoxView<'a>> {
-        self.children()
-            .find_as::<SampleDescriptionBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the TimeToSampleBox child, if present.
-    pub fn stts(&self) -> Option<TimeToSampleBoxView<'a>> {
-        self.children()
-            .find_as::<TimeToSampleBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the CompositionTimeToSampleBox child, if present.
-    pub fn ctts(&self) -> Option<CompositionTimeToSampleBoxView<'a>> {
-        self.children()
-            .find_as::<CompositionTimeToSampleBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the CompositionToDecodeBox child, if present.
-    pub fn cslg(&self) -> Option<CompositionToDecodeBoxView<'a>> {
-        self.children()
-            .find_as::<CompositionToDecodeBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the SampleToChunkBox child, if present.
-    pub fn stsc(&self) -> Option<SampleToChunkBoxView<'a>> {
-        self.children()
-            .find_as::<SampleToChunkBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the SampleSizeBox child, if present.
-    pub fn stsz(&self) -> Option<SampleSizeBoxView<'a>> {
-        self.children()
-            .find_as::<SampleSizeBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the CompactSampleSizeBox child, if present.
-    pub fn stz2(&self) -> Option<CompactSampleSizeBoxView<'a>> {
-        self.children()
-            .find_as::<CompactSampleSizeBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the ChunkOffsetBox child, if present.
-    pub fn stco(&self) -> Option<ChunkOffsetBoxView<'a>> {
-        self.children()
-            .find_as::<ChunkOffsetBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the ChunkLargeOffsetBox child, if present.
-    pub fn co64(&self) -> Option<ChunkLargeOffsetBoxView<'a>> {
-        self.children()
-            .find_as::<ChunkLargeOffsetBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the SyncSampleBox child, if present.
-    pub fn stss(&self) -> Option<SyncSampleBoxView<'a>> {
-        self.children()
-            .find_as::<SyncSampleBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the ShadowSyncSampleBox child, if present.
-    pub fn stsh(&self) -> Option<ShadowSyncSampleBoxView<'a>> {
-        self.children()
-            .find_as::<ShadowSyncSampleBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the PaddingBitsBox child, if present.
-    pub fn padb(&self) -> Option<PaddingBitsBoxView<'a>> {
-        self.children()
-            .find_as::<PaddingBitsBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the DegradationPriorityBox child, if present.
-    pub fn stdp(&self) -> Option<DegradationPriorityBoxView<'a>> {
-        self.children()
-            .find_as::<DegradationPriorityBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the SampleDependencyTypeBox child, if present.
-    pub fn sdtp(&self) -> Option<SampleDependencyTypeBoxView<'a>> {
-        self.children()
-            .find_as::<SampleDependencyTypeBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns all SampleToGroupBox children.
-    pub fn sbgp(&self) -> impl Iterator<Item = SampleToGroupBoxView<'a>> {
-        self.children()
-            .filter_as::<SampleToGroupBoxView>()
-            .filter_map(Result::ok)
-    }
-
-    /// Returns all SampleGroupDescriptionBox children.
-    pub fn sgpd(&self) -> impl Iterator<Item = SampleGroupDescriptionBoxView<'a>> {
-        self.children()
-            .filter_as::<SampleGroupDescriptionBoxView>()
-            .filter_map(Result::ok)
-    }
-
-    /// Returns the SubSampleInformationBox child, if present.
-    pub fn subs(&self) -> Option<SubSampleInformationBoxView<'a>> {
-        self.children()
-            .find_as::<SubSampleInformationBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns all SampleAuxiliaryInformationSizesBox children.
-    pub fn saiz(&self) -> impl Iterator<Item = SampleAuxiliaryInformationSizesBoxView<'a>> {
-        self.children()
-            .filter_as::<SampleAuxiliaryInformationSizesBoxView>()
-            .filter_map(Result::ok)
-    }
-
-    /// Returns all SampleAuxiliaryInformationOffsetsBox children.
-    pub fn saio(&self) -> impl Iterator<Item = SampleAuxiliaryInformationOffsetsBoxView<'a>> {
-        self.children()
-            .filter_as::<SampleAuxiliaryInformationOffsetsBoxView>()
-            .filter_map(Result::ok)
-    }
 }
 
 impl<'a> SampleTableBox for SampleTableBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
         self.header.size
     }
@@ -441,20 +231,12 @@ impl<'a> SampleTableBox for SampleTableBoxView<'a> {
     fn box_type(&self) -> BoxCode {
         self.header.box_type
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for SampleTableBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let child_types: Vec<_> = self.children()
-            .map(|c| String::from_utf8_lossy(&c.header().box_type_bytes()).to_string())
-            .collect();
         f.debug_struct("SampleTableBoxView")
             .field("box_size", &self.box_size())
-            .field("children", &child_types)
             .finish()
     }
 }
@@ -738,8 +520,6 @@ impl SampleTableBoxOwned {
 }
 
 impl SampleTableBox for SampleTableBoxOwned {
-    type Child<'a> = &'a SampleTableChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -747,19 +527,9 @@ impl SampleTableBox for SampleTableBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &SampleTableChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: SampleTableBox> From<&T> for SampleTableBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(SampleTableBoxView, SampleTableBoxOwned);
 
 crate::boxes::container_box!(SampleTableBoxView);
 
@@ -785,7 +555,7 @@ mod tests {
         data.extend_from_slice(&[0u8; 16]);
 
         let view = SampleTableBoxView::new(&data).unwrap();
-        let owned = SampleTableBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<SampleTableBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

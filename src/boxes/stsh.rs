@@ -16,7 +16,7 @@
 
 use crate::entries::FixedSizeEntries;
 use crate::error::ParseError;
-use crate::header::{write_fullbox_header, FullBoxHeader, fullbox_header_size_for_payload};
+use crate::header::{FullBoxHeader, SizeCheck, write_fullbox_header, fullbox_header_size_for_payload};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -76,7 +76,7 @@ impl<'a> ShadowSyncSampleBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 4)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 4, SizeCheck::Exact)?;
 
         let entry_count = BigEndian::read_u32(&data[fullbox_offset + 4..fullbox_offset + 8]);
         let entries = FixedSizeEntries::new(&data[fullbox_offset + 8..], entry_count)?;
@@ -202,7 +202,7 @@ impl<T: ShadowSyncSampleBox> From<&T> for ShadowSyncSampleBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(ShadowSyncSampleBoxView);
+crate::boxes::leaf_box!(ShadowSyncSampleBoxView, ShadowSyncSampleBoxOwned);
 
 #[cfg(test)]
 mod tests {

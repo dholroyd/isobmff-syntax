@@ -20,7 +20,7 @@
 
 use crate::entries::FixedSizeEntries;
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -81,7 +81,7 @@ impl<'a> ProtectionSystemSpecificHeaderBoxView<'a> {
         // v0: system_id(16) + data_size(4) = 20
         // v1: system_id(16) + KID_count(4) + data_size(4) = 24
         let min_payload = if header.version >= 1 { 24 } else { 20 };
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, min_payload)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, min_payload, SizeCheck::Exact)?;
 
         // `fullbox_offset` addresses the version/flags word, so the SystemID
         // starts 4 bytes further on.
@@ -315,7 +315,7 @@ impl<T: ProtectionSystemSpecificHeaderBox> From<&T> for ProtectionSystemSpecific
     }
 }
 
-crate::boxes::leaf_box!(ProtectionSystemSpecificHeaderBoxView);
+crate::boxes::leaf_box!(ProtectionSystemSpecificHeaderBoxView, ProtectionSystemSpecificHeaderBoxOwned);
 
 #[cfg(test)]
 mod tests {

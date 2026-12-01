@@ -8,23 +8,25 @@
 //! ```
 
 use crate::boxes::meta::{
-    self, MetadataBox as _, MetadataBoxOwned, MetadataBoxView,
+    self, MetadataBox as _, MetadataBoxOwned,
 };
 use crate::boxes::mvex::{
-    self, MovieExtendsBox as _, MovieExtendsBoxOwned, MovieExtendsBoxView,
+    self, MovieExtendsBox as _, MovieExtendsBoxOwned,
 };
 use crate::boxes::mvhd::{
-    self, MovieHeaderBox as _, MovieHeaderBoxOwned, MovieHeaderBoxView,
+    self, MovieHeaderBox as _, MovieHeaderBoxOwned,
 };
 use crate::boxes::trak::{
-    self, TrackBox as _, TrackBoxOwned, TrackBoxView,
+    self, TrackBox as _, TrackBoxOwned,
 };
 use crate::boxes::udta::{
-    self, UserDataBox as _, UserDataBoxOwned, UserDataBoxView,
+    self, UserDataBox as _, UserDataBoxOwned,
 };
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -86,55 +88,29 @@ impl MovieChild {
     }
 }
 
-impl From<RawBox<'_>> for MovieChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            mvhd::BOX_TYPE => match MovieHeaderBoxView::new(raw.data()) {
-                Ok(v) => Self::Mvhd(MovieHeaderBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            trak::BOX_TYPE => match TrackBoxView::new(raw.data()) {
-                Ok(v) => Self::Trak(TrackBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            meta::BOX_TYPE => match MetadataBoxView::new(raw.data()) {
-                Ok(v) => Self::Meta(MetadataBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            mvex::BOX_TYPE => match MovieExtendsBoxView::new(raw.data()) {
-                Ok(v) => Self::Mvex(MovieExtendsBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            udta::BOX_TYPE => match UserDataBoxView::new(raw.data()) {
-                Ok(v) => Self::Udta(UserDataBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for MovieChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            mvhd::BOX_TYPE => typed(iter, info, Self::Mvhd),
+            trak::BOX_TYPE => typed(iter, info, Self::Trak),
+            meta::BOX_TYPE => typed(iter, info, Self::Meta),
+            mvex::BOX_TYPE => typed(iter, info, Self::Mvex),
+            udta::BOX_TYPE => typed(iter, info, Self::Udta),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&MovieChild> for MovieChild {
-    fn from(source: &MovieChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing MovieBox data.
 pub trait MovieBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<MovieChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw MovieBox bytes.
@@ -148,7 +124,7 @@ impl<'a> MovieBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
         Ok(Self { data, header })
     }
 
@@ -157,52 +133,9 @@ impl<'a> MovieBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    #[inline]
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header.header_size as usize..])
-    }
-
-    /// Returns the first MovieHeaderBox child, if present.
-    pub fn mvhd(&self) -> Option<MovieHeaderBoxView<'a>> {
-        self.children()
-            .find_as::<MovieHeaderBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns an iterator over TrackBox children.
-    pub fn trak(&self) -> impl Iterator<Item = TrackBoxView<'a>> {
-        self.children()
-            .filter_as::<TrackBoxView>()
-            .filter_map(Result::ok)
-    }
-
-    /// Returns the first MetadataBox child, if present.
-    pub fn meta(&self) -> Option<MetadataBoxView<'a>> {
-        self.children()
-            .find_as::<MetadataBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first MovieExtendsBox child, if present.
-    pub fn mvex(&self) -> Option<MovieExtendsBoxView<'a>> {
-        self.children()
-            .find_as::<MovieExtendsBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first UserDataBox child, if present.
-    pub fn udta(&self) -> Option<UserDataBoxView<'a>> {
-        self.children()
-            .find_as::<UserDataBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> MovieBox for MovieBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
         self.header.size
     }
@@ -210,21 +143,12 @@ impl<'a> MovieBox for MovieBoxView<'a> {
     fn box_type(&self) -> BoxCode {
         self.header.box_type
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for MovieBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let child_types: Vec<_> = self
-            .children()
-            .map(|c| String::from_utf8_lossy(&c.header().box_type_bytes()).to_string())
-            .collect();
         f.debug_struct("MovieBoxView")
             .field("box_size", &self.box_size())
-            .field("children", &child_types)
             .finish()
     }
 }
@@ -329,8 +253,6 @@ impl MovieBoxOwned {
 }
 
 impl MovieBox for MovieBoxOwned {
-    type Child<'a> = &'a MovieChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -338,19 +260,9 @@ impl MovieBox for MovieBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &MovieChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: MovieBox> From<&T> for MovieBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(MovieBoxView, MovieBoxOwned);
 
 crate::boxes::container_box!(MovieBoxView);
 
@@ -382,7 +294,6 @@ mod tests {
         let view = MovieBoxView::new(&data).unwrap();
 
         assert_eq!(view.box_size(), 8);
-        assert_eq!(view.children().count(), 0);
     }
 
     #[test]
@@ -392,34 +303,18 @@ mod tests {
         children.extend_from_slice(&make_child_box(b"trak", &[0u8; 16]));
 
         let data = make_moov_with_children(&children);
-        let view = MovieBoxView::new(&data).unwrap();
-
-        let child_list: Vec<_> = view.children().collect();
-        assert_eq!(child_list.len(), 2);
-        assert_eq!(child_list[0].box_type(), BoxCode::MVHD);
-        assert_eq!(child_list[1].box_type(), BoxCode::TRAK);
-    }
-
-    #[test]
-    fn find_mvhd() {
-        let mut children = Vec::new();
-        children.extend_from_slice(&make_child_box(b"mvhd", &[0u8; 96]));
-
-        let data = make_moov_with_children(&children);
-        let view = MovieBoxView::new(&data).unwrap();
-
-        assert!(view.children().any(|c| c.box_type() == BoxCode::MVHD));
+        MovieBoxView::new(&data).unwrap();
     }
 
     #[test]
     fn roundtrip() {
         let mut children = Vec::new();
-        children.extend_from_slice(&make_child_box(b"mvhd", &[0u8; 96]));
-        children.extend_from_slice(&make_child_box(b"trak", &[0u8; 16]));
+        children.extend_from_slice(&make_child_box(b"free", &[1u8; 16]));
+        children.extend_from_slice(&make_child_box(b"trak", &make_child_box(b"free", &[])));
 
         let data = make_moov_with_children(&children);
         let view = MovieBoxView::new(&data).unwrap();
-        let owned = MovieBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<MovieBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

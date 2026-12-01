@@ -7,13 +7,15 @@
 //! }
 //! ```
 
-use crate::boxes::cprt::{self, CopyrightBox as _, CopyrightBoxOwned, CopyrightBoxView};
-use crate::boxes::kind::{self, KindBox as _, KindBoxOwned, KindBoxView};
-use crate::boxes::meta::{self, MetadataBox as _, MetadataBoxOwned, MetadataBoxView};
-use crate::boxes::tsel::{self, TrackSelectionBox as _, TrackSelectionBoxOwned, TrackSelectionBoxView};
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::boxes::cprt::{self, CopyrightBox as _, CopyrightBoxOwned};
+use crate::boxes::kind::{self, KindBox as _, KindBoxOwned};
+use crate::boxes::meta::{self, MetadataBox as _, MetadataBoxOwned};
+use crate::boxes::tsel::{self, TrackSelectionBox as _, TrackSelectionBoxOwned};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -70,51 +72,28 @@ impl UserDataChild {
     }
 }
 
-impl From<RawBox<'_>> for UserDataChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            cprt::BOX_TYPE => match CopyrightBoxView::new(raw.data()) {
-                Ok(v) => Self::Cprt(CopyrightBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            tsel::BOX_TYPE => match TrackSelectionBoxView::new(raw.data()) {
-                Ok(v) => Self::Tsel(TrackSelectionBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            kind::BOX_TYPE => match KindBoxView::new(raw.data()) {
-                Ok(v) => Self::Kind(KindBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            meta::BOX_TYPE => match MetadataBoxView::new(raw.data()) {
-                Ok(v) => Self::Meta(MetadataBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for UserDataChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            cprt::BOX_TYPE => typed(iter, info, Self::Cprt),
+            tsel::BOX_TYPE => typed(iter, info, Self::Tsel),
+            kind::BOX_TYPE => typed(iter, info, Self::Kind),
+            meta::BOX_TYPE => typed(iter, info, Self::Meta),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&UserDataChild> for UserDataChild {
-    fn from(source: &UserDataChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing UserDataBox data.
 pub trait UserDataBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<UserDataChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw UserDataBox bytes.
@@ -128,7 +107,7 @@ impl<'a> UserDataBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
         Ok(Self { data, header })
     }
 
@@ -137,55 +116,9 @@ impl<'a> UserDataBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    #[inline]
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header.header_size as usize..])
-    }
-
-    /// Returns an iterator over all CopyrightBox children.
-    pub fn cprt_iter(&self) -> impl Iterator<Item = CopyrightBoxView<'a>> {
-        self.children()
-            .filter_as::<CopyrightBoxView>()
-            .filter_map(Result::ok)
-    }
-
-    /// Returns the first CopyrightBox child, if present.
-    pub fn cprt(&self) -> Option<CopyrightBoxView<'a>> {
-        self.cprt_iter().next()
-    }
-
-    /// Returns the first TrackSelectionBox child, if present.
-    pub fn tsel(&self) -> Option<TrackSelectionBoxView<'a>> {
-        self.children()
-            .find_as::<TrackSelectionBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns an iterator over all KindBox children.
-    pub fn kind_iter(&self) -> impl Iterator<Item = KindBoxView<'a>> {
-        self.children()
-            .filter_as::<KindBoxView>()
-            .filter_map(Result::ok)
-    }
-
-    /// Returns the first KindBox child, if present.
-    pub fn kind(&self) -> Option<KindBoxView<'a>> {
-        self.kind_iter().next()
-    }
-
-    /// Returns the first MetadataBox child, if present.
-    pub fn meta(&self) -> Option<MetadataBoxView<'a>> {
-        self.children()
-            .find_as::<MetadataBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> UserDataBox for UserDataBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
         self.header.size
     }
@@ -193,21 +126,12 @@ impl<'a> UserDataBox for UserDataBoxView<'a> {
     fn box_type(&self) -> BoxCode {
         self.header.box_type
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for UserDataBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let child_types: Vec<_> = self
-            .children()
-            .map(|c| String::from_utf8_lossy(&c.header().box_type_bytes()).to_string())
-            .collect();
         f.debug_struct("UserDataBoxView")
             .field("box_size", &self.box_size())
-            .field("children", &child_types)
             .finish()
     }
 }
@@ -305,8 +229,6 @@ impl UserDataBoxOwned {
 }
 
 impl UserDataBox for UserDataBoxOwned {
-    type Child<'a> = &'a UserDataChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -314,19 +236,9 @@ impl UserDataBox for UserDataBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &UserDataChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: UserDataBox> From<&T> for UserDataBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(UserDataBoxView, UserDataBoxOwned);
 
 crate::boxes::container_box!(UserDataBoxView);
 
@@ -351,7 +263,7 @@ mod tests {
         data.extend_from_slice(b"udta");
 
         let view = UserDataBoxView::new(&data).unwrap();
-        let owned = UserDataBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<UserDataBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

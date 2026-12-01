@@ -11,7 +11,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -52,7 +52,7 @@ impl<'a> KindBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 0)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 0, SizeCheck::Exact)?;
         let payload_start = fullbox_offset + 4;
 
         // Find end of scheme_uri (null terminated)
@@ -216,7 +216,7 @@ impl<T: KindBox> From<&T> for KindBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(KindBoxView);
+crate::boxes::leaf_box!(KindBoxView, KindBoxOwned);
 
 #[cfg(test)]
 mod tests {

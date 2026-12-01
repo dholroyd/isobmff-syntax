@@ -12,14 +12,16 @@
 //! ```
 
 use crate::boxes::alou::{
-    self, AlbumLoudnessInfoBox as _, AlbumLoudnessInfoBoxOwned, AlbumLoudnessInfoBoxView,
+    self, AlbumLoudnessInfoBox as _, AlbumLoudnessInfoBoxOwned,
 };
 use crate::boxes::tlou::{
-    self, TrackLoudnessInfoBox as _, TrackLoudnessInfoBoxOwned, TrackLoudnessInfoBoxView,
+    self, TrackLoudnessInfoBox as _, TrackLoudnessInfoBoxOwned,
 };
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -66,58 +68,41 @@ impl LoudnessBaseChild {
     }
 }
 
-impl From<RawBox<'_>> for LoudnessBaseChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            tlou::BOX_TYPE => match TrackLoudnessInfoBoxView::new(raw.data()) {
-                Ok(v) => Self::Tlou(TrackLoudnessInfoBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            alou::BOX_TYPE => match AlbumLoudnessInfoBoxView::new(raw.data()) {
-                Ok(v) => Self::Alou(AlbumLoudnessInfoBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for LoudnessBaseChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            tlou::BOX_TYPE => typed(iter, info, Self::Tlou),
+            alou::BOX_TYPE => typed(iter, info, Self::Alou),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&LoudnessBaseChild> for LoudnessBaseChild {
-    fn from(source: &LoudnessBaseChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing LoudnessBaseBox data.
 pub trait LoudnessBaseBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<LoudnessBaseChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw LoudnessBaseBox bytes.
 #[derive(Clone, Copy)]
 pub struct LoudnessBaseBoxView<'a> {
     data: &'a [u8],
-    header_size: usize,
+    size: u64,
 }
 
 impl<'a> LoudnessBaseBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
-        Ok(Self { data, header_size: header.header_size as usize })
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
+        Ok(Self { data, size: header.size })
     }
 
     /// Returns the underlying byte slice.
@@ -125,47 +110,21 @@ impl<'a> LoudnessBaseBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header_size..])
-    }
-
-    /// Returns the first TrackLoudnessInfoBox child, if any.
-    pub fn tlou(&self) -> Option<TrackLoudnessInfoBoxView<'a>> {
-        self.children()
-            .find_as::<TrackLoudnessInfoBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first AlbumLoudnessInfoBox child, if any.
-    pub fn alou(&self) -> Option<AlbumLoudnessInfoBoxView<'a>> {
-        self.children()
-            .find_as::<AlbumLoudnessInfoBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> LoudnessBaseBox for LoudnessBaseBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
-        self.data.len() as u64
+        self.size
     }
 
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
-    }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
     }
 }
 
 impl std::fmt::Debug for LoudnessBaseBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LoudnessBaseBoxView")
-            .field("children_count", &self.children().count())
             .finish()
     }
 }
@@ -219,8 +178,6 @@ impl LoudnessBaseBoxOwned {
 }
 
 impl LoudnessBaseBox for LoudnessBaseBoxOwned {
-    type Child<'a> = &'a LoudnessBaseChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -228,19 +185,9 @@ impl LoudnessBaseBox for LoudnessBaseBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &LoudnessBaseChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: LoudnessBaseBox> From<&T> for LoudnessBaseBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(LoudnessBaseBoxView, LoudnessBaseBoxOwned);
 
 crate::boxes::container_box!(LoudnessBaseBoxView);
 
@@ -303,15 +250,14 @@ mod tests {
     #[test]
     fn parse_empty_ludt() {
         let data = make_ludt();
-        let view = LoudnessBaseBoxView::new(&data).unwrap();
-        assert_eq!(view.children().count(), 0);
+        LoudnessBaseBoxView::new(&data).unwrap();
     }
 
     #[test]
     fn roundtrip() {
         let data = make_ludt();
         let view = LoudnessBaseBoxView::new(&data).unwrap();
-        let owned = LoudnessBaseBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<LoudnessBaseBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();
@@ -325,9 +271,8 @@ mod tests {
         let data = make_ludt_with_children(&[&tlou]);
 
         let view = LoudnessBaseBoxView::new(&data).unwrap();
-        assert!(view.tlou().is_some());
 
-        let owned = LoudnessBaseBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<LoudnessBaseBoxOwned>(view.as_bytes());
         assert!(owned.tlou().is_some());
         assert_eq!(owned.tlou().unwrap().version(), 0);
 
@@ -342,9 +287,8 @@ mod tests {
         let data = make_ludt_with_children(&[&alou]);
 
         let view = LoudnessBaseBoxView::new(&data).unwrap();
-        assert!(view.alou().is_some());
 
-        let owned = LoudnessBaseBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<LoudnessBaseBoxOwned>(view.as_bytes());
         assert!(owned.alou().is_some());
 
         let mut output = Vec::new();
@@ -359,7 +303,7 @@ mod tests {
         let data = make_ludt_with_children(&[&tlou, &unknown]);
 
         let view = LoudnessBaseBoxView::new(&data).unwrap();
-        let owned = LoudnessBaseBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<LoudnessBaseBoxOwned>(view.as_bytes());
 
         // Known child parsed
         assert!(owned.tlou().is_some());
@@ -373,17 +317,15 @@ mod tests {
     }
 
     #[test]
-    fn view_convenience_methods() {
+    fn lookup_finds_child_after_others() {
         let tlou = make_tlou_bytes();
         let alou = make_alou_bytes();
         let unknown = make_unknown_box();
         let data = make_ludt_with_children(&[&unknown, &tlou, &alou]);
 
-        let view = LoudnessBaseBoxView::new(&data).unwrap();
-        // tlou/alou convenience methods filter to the correct boxes
-        assert!(view.tlou().is_some());
-        assert_eq!(view.tlou().unwrap().version(), 0);
-        assert!(view.alou().is_some());
+        let owned = crate::build::build_bytes::<LoudnessBaseBoxOwned>(&data);
+        assert_eq!(owned.tlou().unwrap().version(), 0);
+        assert!(owned.alou().is_some());
     }
 
     #[test]
@@ -394,7 +336,7 @@ mod tests {
         let data = make_ludt_with_children(&[&tlou, &alou, &unknown]);
 
         let view = LoudnessBaseBoxView::new(&data).unwrap();
-        let owned = LoudnessBaseBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<LoudnessBaseBoxOwned>(view.as_bytes());
 
         assert_eq!(ChildBox::box_type(&owned.children[0]), BoxCode::TLOU);
         assert_eq!(ChildBox::box_type(&owned.children[1]), BoxCode::ALOU);

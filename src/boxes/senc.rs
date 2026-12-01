@@ -20,7 +20,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -30,6 +30,12 @@ pub const BOX_TYPE: BoxCode = BoxCode::SENC;
 
 /// Flag indicating sub-sample encryption.
 pub const FLAG_USE_SUBSAMPLE_ENCRYPTION: u32 = 0x000002;
+
+/// The IV size assumed for a structured box whose IV size is not given, as by
+/// [`SampleEncryptionBox::box_size`] and when it is written as a child of a
+/// `traf`. The real size comes from the track's `tenc` or sample group, which
+/// the box does not know.
+pub const ASSUMED_IV_SIZE: u8 = 8;
 
 /// A subsample encryption entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,7 +194,7 @@ impl<'a> SampleEncryptionBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 4)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 4, SizeCheck::Exact)?;
         Ok(Self { data, fullbox_offset })
     }
 
@@ -373,7 +379,7 @@ impl SampleEncryptionBoxOwned {
 impl SampleEncryptionBox for SampleEncryptionBoxOwned {
     fn box_size(&self) -> u64 {
         if self.is_structured() {
-            self.serialized_size(8) // default assumption
+            self.serialized_size(ASSUMED_IV_SIZE)
         } else {
             self.serialized_size_raw()
         }
@@ -411,7 +417,7 @@ impl From<&SampleEncryptionBoxView<'_>> for SampleEncryptionBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(SampleEncryptionBoxView);
+crate::boxes::leaf_box!(SampleEncryptionBoxView, SampleEncryptionBoxOwned);
 
 #[cfg(test)]
 mod tests {

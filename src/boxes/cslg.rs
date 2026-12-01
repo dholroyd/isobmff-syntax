@@ -23,7 +23,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -74,7 +74,7 @@ impl<'a> CompositionToDecodeBoxView<'a> {
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
         let payload_size = if header.version == 1 { 40 } else { 20 };
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, payload_size)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, payload_size, SizeCheck::Exact)?;
         let version = header.version;
         Ok(Self { data, fullbox_offset, version })
     }
@@ -284,7 +284,7 @@ impl<T: CompositionToDecodeBox> From<&T> for CompositionToDecodeBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(CompositionToDecodeBoxView);
+crate::boxes::leaf_box!(CompositionToDecodeBoxView, CompositionToDecodeBoxOwned);
 
 #[cfg(test)]
 mod tests {

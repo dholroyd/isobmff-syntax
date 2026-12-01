@@ -13,7 +13,7 @@ use crate::boxes::loudness::{
     write_loudness_payload,
 };
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -56,7 +56,7 @@ impl<'a> TrackLoudnessInfoBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 0)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 0, SizeCheck::Exact)?;
 
         let version = data[fullbox_offset];
         let payload = &data[fullbox_offset + 4..];
@@ -171,7 +171,7 @@ impl<T: TrackLoudnessInfoBox> From<&T> for TrackLoudnessInfoBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(TrackLoudnessInfoBoxView);
+crate::boxes::leaf_box!(TrackLoudnessInfoBoxView, TrackLoudnessInfoBoxOwned);
 
 #[cfg(test)]
 mod tests {

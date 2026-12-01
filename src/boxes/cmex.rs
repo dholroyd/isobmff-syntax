@@ -22,7 +22,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -87,7 +87,7 @@ impl<'a> CameraExtrinsicMatrixBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 0)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 0, SizeCheck::Exact)?;
 
         // Compute required size from flags
         let fl = BigEndian::read_u24(&data[fullbox_offset + 1..fullbox_offset + 4]);
@@ -361,7 +361,7 @@ impl<T: CameraExtrinsicMatrixBox> From<&T> for CameraExtrinsicMatrixBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(CameraExtrinsicMatrixBoxView);
+crate::boxes::leaf_box!(CameraExtrinsicMatrixBoxView, CameraExtrinsicMatrixBoxOwned);
 
 #[cfg(test)]
 mod tests {

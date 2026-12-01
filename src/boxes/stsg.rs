@@ -13,7 +13,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::{BoxCode, FourCC};
 use std::io::{self, Write};
@@ -57,7 +57,7 @@ impl<'a> SubTrackSampleGroupBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 6)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 6, SizeCheck::Exact)?;
         let item_count = BigEndian::read_u16(&data[fullbox_offset + 8..fullbox_offset + 10]);
         Ok(Self { data, fullbox_offset, item_count })
     }
@@ -223,7 +223,7 @@ impl<T: SubTrackSampleGroupBox> From<&T> for SubTrackSampleGroupBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(SubTrackSampleGroupBoxView);
+crate::boxes::leaf_box!(SubTrackSampleGroupBoxView, SubTrackSampleGroupBoxOwned);
 
 #[cfg(test)]
 mod tests {

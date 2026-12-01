@@ -9,9 +9,11 @@
 //! }
 //! ```
 
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -48,33 +50,22 @@ impl TrackApertureChild {
     }
 }
 
-impl From<RawBox<'_>> for TrackApertureChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        Self::Other(OpaqueBoxOwned::from_raw_box(&raw))
-    }
-}
-
-impl From<&TrackApertureChild> for TrackApertureChild {
-    fn from(source: &TrackApertureChild) -> Self {
-        source.clone()
+impl BuildChild for TrackApertureChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        Ok(Self::Other(opaque(iter, info)))
     }
 }
 
 /// Common interface for accessing TrackApertureBox data.
 pub trait TrackApertureBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<TrackApertureChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw TrackApertureBox bytes.
@@ -88,7 +79,7 @@ impl<'a> TrackApertureBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
         Ok(Self { data, header })
     }
 
@@ -97,16 +88,9 @@ impl<'a> TrackApertureBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header.header_size as usize..])
-    }
 }
 
 impl<'a> TrackApertureBox for TrackApertureBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
         self.header.size
     }
@@ -114,17 +98,12 @@ impl<'a> TrackApertureBox for TrackApertureBoxView<'a> {
     fn box_type(&self) -> BoxCode {
         self.header.box_type
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for TrackApertureBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TrackApertureBoxView")
             .field("box_size", &self.box_size())
-            .field("children_count", &self.children().count())
             .finish()
     }
 }
@@ -160,8 +139,6 @@ impl TrackApertureBoxOwned {
 }
 
 impl TrackApertureBox for TrackApertureBoxOwned {
-    type Child<'a> = &'a TrackApertureChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -169,19 +146,9 @@ impl TrackApertureBox for TrackApertureBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &TrackApertureChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: TrackApertureBox> From<&T> for TrackApertureBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(TrackApertureBoxView, TrackApertureBoxOwned);
 
 crate::boxes::container_box!(TrackApertureBoxView);
 
@@ -197,7 +164,6 @@ mod tests {
 
         let view = TrackApertureBoxView::new(&data).unwrap();
         assert_eq!(view.box_size(), 8);
-        assert_eq!(view.children().count(), 0);
     }
 
     #[test]
@@ -207,7 +173,7 @@ mod tests {
         data.extend_from_slice(b"tapt");
 
         let view = TrackApertureBoxView::new(&data).unwrap();
-        let owned = TrackApertureBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<TrackApertureBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

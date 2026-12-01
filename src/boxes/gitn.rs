@@ -14,7 +14,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -120,7 +120,7 @@ impl<'a> GroupIdToNameBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 2)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 2, SizeCheck::Exact)?;
 
         let entry_count = BigEndian::read_u16(&data[fullbox_offset + 4..fullbox_offset + 6]);
 
@@ -303,7 +303,7 @@ impl TryFrom<&GroupIdToNameBoxView<'_>> for GroupIdToNameBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(GroupIdToNameBoxView);
+crate::boxes::leaf_box!(GroupIdToNameBoxView, GroupIdToNameBoxOwned);
 
 #[cfg(test)]
 mod tests {

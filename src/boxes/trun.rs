@@ -23,7 +23,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -106,7 +106,7 @@ impl<'a> TrackRunBoxView<'a> {
         let header = FullBoxHeader::parse(data, data.len())?;
         let version = header.version;
         let fl = header.flags;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 4)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 4, SizeCheck::Exact)?;
 
         let sample_count = BigEndian::read_u32(&data[fullbox_offset + 4..fullbox_offset + 8]);
 
@@ -526,7 +526,7 @@ impl<T: TrackRunBox> From<&T> for TrackRunBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(TrackRunBoxView);
+crate::boxes::leaf_box!(TrackRunBoxView, TrackRunBoxOwned);
 
 #[cfg(test)]
 mod tests {

@@ -10,7 +10,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -47,7 +47,7 @@ impl<'a> XmlBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 0)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 0, SizeCheck::Exact)?;
         Ok(Self { data, fullbox_offset })
     }
 
@@ -161,7 +161,7 @@ impl<T: XmlBox> From<&T> for XmlBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(XmlBoxView);
+crate::boxes::leaf_box!(XmlBoxView, XmlBoxOwned);
 
 #[cfg(test)]
 mod tests {

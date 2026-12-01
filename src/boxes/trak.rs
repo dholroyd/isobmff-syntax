@@ -7,17 +7,19 @@
 //! }
 //! ```
 
-use crate::boxes::edts::{self, EditBox as _, EditBoxOwned, EditBoxView};
-use crate::boxes::mdia::{self, MediaBox as _, MediaBoxOwned, MediaBoxView};
-use crate::boxes::meta::{self, MetadataBox as _, MetadataBoxOwned, MetadataBoxView};
-use crate::boxes::strk::{self, SubTrackBox as _, SubTrackBoxOwned, SubTrackBoxView};
-use crate::boxes::tkhd::{self, TrackHeaderBox as _, TrackHeaderBoxOwned, TrackHeaderBoxView};
-use crate::boxes::tref::{self, TrackReferenceBox as _, TrackReferenceBoxOwned, TrackReferenceBoxView};
-use crate::boxes::trgr::{self, TrackGroupBox as _, TrackGroupBoxOwned, TrackGroupBoxView};
-use crate::boxes::udta::{self, UserDataBox as _, UserDataBoxOwned, UserDataBoxView};
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::boxes::edts::{self, EditBox as _, EditBoxOwned};
+use crate::boxes::mdia::{self, MediaBox as _, MediaBoxOwned};
+use crate::boxes::meta::{self, MetadataBox as _, MetadataBoxOwned};
+use crate::boxes::strk::{self, SubTrackBox as _, SubTrackBoxOwned};
+use crate::boxes::tkhd::{self, TrackHeaderBox as _, TrackHeaderBoxOwned};
+use crate::boxes::tref::{self, TrackReferenceBox as _, TrackReferenceBoxOwned};
+use crate::boxes::trgr::{self, TrackGroupBox as _, TrackGroupBoxOwned};
+use crate::boxes::udta::{self, UserDataBox as _, UserDataBoxOwned};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -94,67 +96,32 @@ impl TrackChild {
     }
 }
 
-impl From<RawBox<'_>> for TrackChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            tkhd::BOX_TYPE => match TrackHeaderBoxView::new(raw.data()) {
-                Ok(v) => Self::Tkhd(TrackHeaderBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            tref::BOX_TYPE => match TrackReferenceBoxView::new(raw.data()) {
-                Ok(v) => Self::Tref(TrackReferenceBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            trgr::BOX_TYPE => match TrackGroupBoxView::new(raw.data()) {
-                Ok(v) => Self::Trgr(TrackGroupBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            edts::BOX_TYPE => match EditBoxView::new(raw.data()) {
-                Ok(v) => Self::Edts(EditBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            mdia::BOX_TYPE => match MediaBoxView::new(raw.data()) {
-                Ok(v) => Self::Mdia(MediaBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            udta::BOX_TYPE => match UserDataBoxView::new(raw.data()) {
-                Ok(v) => Self::Udta(UserDataBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            meta::BOX_TYPE => match MetadataBoxView::new(raw.data()) {
-                Ok(v) => Self::Meta(MetadataBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            strk::BOX_TYPE => match SubTrackBoxView::new(raw.data()) {
-                Ok(v) => Self::Strk(SubTrackBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for TrackChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            tkhd::BOX_TYPE => typed(iter, info, Self::Tkhd),
+            tref::BOX_TYPE => typed(iter, info, Self::Tref),
+            trgr::BOX_TYPE => typed(iter, info, Self::Trgr),
+            edts::BOX_TYPE => typed(iter, info, Self::Edts),
+            mdia::BOX_TYPE => typed(iter, info, Self::Mdia),
+            udta::BOX_TYPE => typed(iter, info, Self::Udta),
+            meta::BOX_TYPE => typed(iter, info, Self::Meta),
+            strk::BOX_TYPE => typed(iter, info, Self::Strk),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&TrackChild> for TrackChild {
-    fn from(source: &TrackChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing TrackBox data.
 pub trait TrackBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<TrackChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw TrackBox bytes.
@@ -168,7 +135,7 @@ impl<'a> TrackBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
         Ok(Self { data, header })
     }
 
@@ -177,73 +144,9 @@ impl<'a> TrackBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    #[inline]
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header.header_size as usize..])
-    }
-
-    /// Returns the first TrackHeaderBox child, if present.
-    pub fn tkhd(&self) -> Option<TrackHeaderBoxView<'a>> {
-        self.children()
-            .find_as::<TrackHeaderBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first TrackReferenceBox child, if present.
-    pub fn tref(&self) -> Option<TrackReferenceBoxView<'a>> {
-        self.children()
-            .find_as::<TrackReferenceBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first TrackGroupBox child, if present.
-    pub fn trgr(&self) -> Option<TrackGroupBoxView<'a>> {
-        self.children()
-            .find_as::<TrackGroupBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first EditBox child, if present.
-    pub fn edts(&self) -> Option<EditBoxView<'a>> {
-        self.children()
-            .find_as::<EditBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first MediaBox child, if present.
-    pub fn mdia(&self) -> Option<MediaBoxView<'a>> {
-        self.children()
-            .find_as::<MediaBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first UserDataBox child, if present.
-    pub fn udta(&self) -> Option<UserDataBoxView<'a>> {
-        self.children()
-            .find_as::<UserDataBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first MetadataBox child, if present.
-    pub fn meta(&self) -> Option<MetadataBoxView<'a>> {
-        self.children()
-            .find_as::<MetadataBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first SubTrackBox child, if present.
-    pub fn strk(&self) -> Option<SubTrackBoxView<'a>> {
-        self.children()
-            .find_as::<SubTrackBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> TrackBox for TrackBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
         self.header.size
     }
@@ -251,21 +154,12 @@ impl<'a> TrackBox for TrackBoxView<'a> {
     fn box_type(&self) -> BoxCode {
         self.header.box_type
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for TrackBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let child_types: Vec<_> = self
-            .children()
-            .map(|c| String::from_utf8_lossy(&c.header().box_type_bytes()).to_string())
-            .collect();
         f.debug_struct("TrackBoxView")
             .field("box_size", &self.box_size())
-            .field("children", &child_types)
             .finish()
     }
 }
@@ -406,8 +300,6 @@ impl TrackBoxOwned {
 }
 
 impl TrackBox for TrackBoxOwned {
-    type Child<'a> = &'a TrackChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -415,19 +307,9 @@ impl TrackBox for TrackBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &TrackChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: TrackBox> From<&T> for TrackBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(TrackBoxView, TrackBoxOwned);
 
 crate::boxes::container_box!(TrackBoxView);
 
@@ -467,10 +349,7 @@ mod tests {
         children.extend_from_slice(&make_child_box(b"mdia", &[0u8; 16]));
 
         let data = make_trak_with_children(&children);
-        let view = TrackBoxView::new(&data).unwrap();
-
-        assert!(view.children().any(|c| c.box_type() == BoxCode::TKHD));
-        assert!(view.children().any(|c| c.box_type() == BoxCode::MDIA));
+        TrackBoxView::new(&data).unwrap();
     }
 
     #[test]
@@ -480,7 +359,7 @@ mod tests {
 
         let data = make_trak_with_children(&children);
         let view = TrackBoxView::new(&data).unwrap();
-        let owned = TrackBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<TrackBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

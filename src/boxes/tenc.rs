@@ -24,7 +24,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -78,7 +78,7 @@ impl<'a> TrackEncryptionBoxView<'a> {
         let header = FullBoxHeader::parse(data, data.len())?;
         // reserved(1) + crypt/skip byte block(1) + isProtected(1) + IV size(1)
         // + default_KID(16); the constant IV that may follow is optional.
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 20)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 20, SizeCheck::Exact)?;
         Ok(Self { data, fullbox_offset })
     }
 
@@ -296,7 +296,7 @@ impl<T: TrackEncryptionBox> From<&T> for TrackEncryptionBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(TrackEncryptionBoxView);
+crate::boxes::leaf_box!(TrackEncryptionBoxView, TrackEncryptionBoxOwned);
 
 #[cfg(test)]
 mod tests {

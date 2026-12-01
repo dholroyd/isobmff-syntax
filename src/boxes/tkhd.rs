@@ -32,7 +32,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use crate::types::{FixedPoint8_8, Matrix, UFixedPoint16_16};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
@@ -125,7 +125,7 @@ impl<'a> TrackHeaderBoxView<'a> {
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
         let payload_size = if header.version == 0 { 80 } else { 92 };
-        let fullbox_offset = header.validate(data, BOX_TYPE, Some(1), payload_size)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, Some(1), payload_size, SizeCheck::Exact)?;
         Ok(Self { data, fullbox_offset })
     }
 
@@ -461,7 +461,7 @@ impl<T: TrackHeaderBox> From<&T> for TrackHeaderBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(TrackHeaderBoxView);
+crate::boxes::leaf_box!(TrackHeaderBoxView, TrackHeaderBoxOwned);
 
 #[cfg(test)]
 mod tests {

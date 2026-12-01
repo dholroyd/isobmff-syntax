@@ -14,7 +14,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::{BoxCode, FourCC};
 use std::io::{self, Write};
@@ -59,7 +59,7 @@ impl<'a> SchemeTypeBoxView<'a> {
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
         let fl = header.flags;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 8)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 8, SizeCheck::Exact)?;
 
         // Validate null terminator in scheme_uri when present
         if fl & 1 != 0 {
@@ -236,7 +236,7 @@ impl<T: SchemeTypeBox> From<&T> for SchemeTypeBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(SchemeTypeBoxView);
+crate::boxes::leaf_box!(SchemeTypeBoxView, SchemeTypeBoxOwned);
 
 #[cfg(test)]
 mod tests {

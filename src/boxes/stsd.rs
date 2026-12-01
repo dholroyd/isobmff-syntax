@@ -18,9 +18,11 @@ use crate::boxes::sample_entry::{
     self, AudioSampleEntryOwned, AudioSampleEntryView, SampleEntryKind, VisualSampleEntryOwned,
     VisualSampleEntryView,
 };
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildBox, BuildChild, build_children, opaque};
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -68,37 +70,8 @@ impl SampleDescriptionChild {
     }
 }
 
-impl From<RawBox<'_>> for SampleDescriptionChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match SampleEntryKind::from_box_type(raw.box_type()) {
-            SampleEntryKind::Visual => match VisualSampleEntryView::new(raw.data())
-                .and_then(|v| VisualSampleEntryOwned::try_from(&v))
-            {
-                Ok(v) => Self::Visual(v),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            SampleEntryKind::Audio => match AudioSampleEntryView::new(raw.data()) {
-                Ok(v) => Self::Audio(AudioSampleEntryOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-        }
-    }
-}
-
-impl From<&SampleDescriptionChild> for SampleDescriptionChild {
-    fn from(source: &SampleDescriptionChild) -> Self {
-        source.clone()
-    }
-}
-
 /// Common interface for accessing SampleDescriptionBox data.
 pub trait SampleDescriptionBox {
-    /// The type of child items yielded by the entries iterator.
-    type Child<'a>: ChildBox + Into<SampleDescriptionChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
@@ -113,15 +86,13 @@ pub trait SampleDescriptionBox {
 
     /// Returns the number of sample entries.
     fn entry_count(&self) -> u32;
-
-    /// Returns an iterator over the sample entries.
-    fn entries(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw SampleDescriptionBox bytes.
 #[derive(Clone, Copy)]
 pub struct SampleDescriptionBoxView<'a> {
     data: &'a [u8],
+    size: u64,
     fullbox_offset: usize,
 }
 
@@ -129,8 +100,8 @@ impl<'a> SampleDescriptionBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 4)?;
-        Ok(Self { data, fullbox_offset })
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 4, SizeCheck::Prefix)?;
+        Ok(Self { data, size: header.size(), fullbox_offset })
     }
 
     /// Returns the underlying byte slice.
@@ -143,19 +114,11 @@ impl<'a> SampleDescriptionBoxView<'a> {
     fn payload_offset(&self) -> usize {
         self.fullbox_offset + 4
     }
-
-    /// Returns an iterator over the sample entry boxes.
-    pub fn entries(&self) -> BoxIterator<'a> {
-        let o = self.payload_offset() + 4;
-        BoxIterator::new(&self.data[o..])
-    }
 }
 
 impl<'a> SampleDescriptionBox for SampleDescriptionBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
-        self.data.len() as u64
+        self.size
     }
 
     fn box_type(&self) -> BoxCode {
@@ -174,10 +137,6 @@ impl<'a> SampleDescriptionBox for SampleDescriptionBoxView<'a> {
         let o = self.payload_offset();
         BigEndian::read_u32(&self.data[o..o + 4])
     }
-
-    fn entries(&self) -> impl Iterator<Item = RawBox<'_>> {
-        SampleDescriptionBoxView::entries(self)
-    }
 }
 
 impl std::fmt::Debug for SampleDescriptionBoxView<'_> {
@@ -192,6 +151,9 @@ impl std::fmt::Debug for SampleDescriptionBoxView<'_> {
 /// An owned representation of SampleDescriptionBox data.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct SampleDescriptionBoxOwned {
+    /// Version. In a QuickTime file, version 0 allows the sound sample
+    /// description extensions that version 1 rules out.
+    pub version: u8,
     /// Flags.
     pub flags: u32,
     /// Typed sample entries.
@@ -213,7 +175,7 @@ impl SampleDescriptionBoxOwned {
     /// Writes the box to the given writer.
     pub fn write_to<W: Write>(&self, writer: &mut W) -> io::Result<()> {
         let size = self.serialized_size();
-        write_fullbox_header(writer, size, BOX_TYPE, 0, self.flags)?;
+        write_fullbox_header(writer, size, BOX_TYPE, self.version, self.flags)?;
         writer.write_u32::<BigEndian>(self.entries.len() as u32)?;
         for child in &self.entries {
             child.write_to(writer)?;
@@ -223,8 +185,6 @@ impl SampleDescriptionBoxOwned {
 }
 
 impl SampleDescriptionBox for SampleDescriptionBoxOwned {
-    type Child<'a> = &'a SampleDescriptionChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -234,7 +194,7 @@ impl SampleDescriptionBox for SampleDescriptionBoxOwned {
     }
 
     fn version(&self) -> u8 {
-        0
+        self.version
     }
 
     fn flags(&self) -> u32 {
@@ -244,24 +204,50 @@ impl SampleDescriptionBox for SampleDescriptionBoxOwned {
     fn entry_count(&self) -> u32 {
         self.entries.len() as u32
     }
-
-    fn entries(&self) -> impl Iterator<Item = &SampleDescriptionChild> {
-        self.entries.iter()
-    }
 }
 
-impl<T: SampleDescriptionBox> From<&T> for SampleDescriptionBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            flags: source.flags(),
-            entries: source.entries().map(Into::into).collect(),
+impl BuildChild for SampleDescriptionChild {
+    /// Builds a sample entry, laid out according to its type code, or when
+    /// that is not a known sample entry type, the track's handler type.
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        let ctx = iter.context().clone();
+        let data = iter.load_box(info);
+        match SampleEntryKind::resolve(info.box_type, ctx.handler) {
+            SampleEntryKind::Visual => VisualSampleEntryView::new(data)
+                .and_then(|v| VisualSampleEntryOwned::try_from(&v))
+                .map(Self::Visual),
+            SampleEntryKind::Audio => AudioSampleEntryView::with_context(data, &ctx)
+                .map(|v| Self::Audio(AudioSampleEntryOwned::from(&v))),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
     }
 }
 
-impl<'a> crate::boxes::ChildBoxes<'a> for SampleDescriptionBoxView<'a> {
-    fn child_boxes(&self) -> Option<crate::container::BoxIterator<'a>> {
-        Some(self.entries())
+impl BuildBox for SampleDescriptionBoxOwned {
+    fn build(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        let view = SampleDescriptionBoxView::new(iter.load_box(info))?;
+        let entries = build_children(iter, info)?;
+        Ok(Self {
+            version: view.version(),
+            flags: view.flags(),
+            entries,
+        })
+    }
+}
+
+impl crate::boxes::ChildLayout for SampleDescriptionBoxView<'_> {
+    fn children_offset(
+        payload: &[u8],
+        _ctx: &crate::layout::BoxContext,
+    ) -> Result<Option<usize>, ParseError> {
+        // version/flags, then entry_count.
+        crate::layout::fixed_offset(payload, 8).map(Some)
     }
 }
 
@@ -310,8 +296,6 @@ mod tests {
         let view = SampleDescriptionBoxView::new(&data).unwrap();
 
         assert_eq!(view.entry_count(), 1);
-        let entries: Vec<_> = view.entries().collect();
-        assert_eq!(entries.len(), 1);
     }
 
     #[test]
@@ -319,7 +303,7 @@ mod tests {
         let entry = make_audio_entry();
         let data = make_stsd(&entry, 1);
         let view = SampleDescriptionBoxView::new(&data).unwrap();
-        let owned = SampleDescriptionBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<SampleDescriptionBoxOwned>(view.as_bytes());
 
         assert_eq!(owned.entries.len(), 1);
         assert!(matches!(owned.entries[0], SampleDescriptionChild::Audio(_)));

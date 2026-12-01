@@ -13,17 +13,19 @@
 //! ```
 
 use crate::boxes::gitn::{
-    self, GroupIdToNameBox as _, GroupIdToNameBoxOwned, GroupIdToNameBoxView,
+    self, GroupIdToNameBox as _, GroupIdToNameBoxOwned,
 };
 use crate::boxes::paen::{
-    self, PartitionEntryBox as _, PartitionEntryBoxOwned, PartitionEntryBoxView,
+    self, PartitionEntryBox as _, PartitionEntryBoxOwned,
 };
 use crate::boxes::segr::{
-    self, FDSessionGroupBox as _, FDSessionGroupBoxOwned, FDSessionGroupBoxView,
+    self, FDSessionGroupBox as _, FDSessionGroupBoxOwned,
 };
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildBox, BuildChild, build_children, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -76,42 +78,22 @@ impl FDItemInformationChild {
     }
 }
 
-impl From<RawBox<'_>> for FDItemInformationChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            paen::BOX_TYPE => match PartitionEntryBoxView::new(raw.data()) {
-                Ok(v) => Self::Paen(PartitionEntryBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            segr::BOX_TYPE => match FDSessionGroupBoxView::new(raw.data()) {
-                Ok(v) => Self::Segr(FDSessionGroupBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            gitn::BOX_TYPE => match GroupIdToNameBoxView::new(raw.data()) {
-                Ok(v) => match GroupIdToNameBoxOwned::try_from(&v) {
-                    Ok(owned) => Self::Gitn(owned),
-                    Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-                },
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for FDItemInformationChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            paen::BOX_TYPE => typed(iter, info, Self::Paen),
+            segr::BOX_TYPE => typed(iter, info, Self::Segr),
+            gitn::BOX_TYPE => typed(iter, info, Self::Gitn),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&FDItemInformationChild> for FDItemInformationChild {
-    fn from(source: &FDItemInformationChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing FDItemInformationBox data.
 pub trait FDItemInformationBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<FDItemInformationChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
@@ -126,15 +108,13 @@ pub trait FDItemInformationBox {
 
     /// Returns the entry count.
     fn entry_count(&self) -> u16;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw FDItemInformationBox bytes.
 #[derive(Clone, Copy)]
 pub struct FDItemInformationBoxView<'a> {
     data: &'a [u8],
+    size: u64,
     fullbox_offset: usize,
     entry_count: u16,
 }
@@ -143,12 +123,13 @@ impl<'a> FDItemInformationBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 2)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 2, SizeCheck::Prefix)?;
 
         let entry_count = BigEndian::read_u16(&data[fullbox_offset + 4..fullbox_offset + 6]);
 
         Ok(Self {
             data,
+            size: header.size(),
             fullbox_offset,
             entry_count,
         })
@@ -159,39 +140,11 @@ impl<'a> FDItemInformationBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.fullbox_offset + 6..])
-    }
-
-    /// Returns an iterator over PartitionEntryBox children.
-    pub fn paen_iter(&self) -> impl Iterator<Item = PartitionEntryBoxView<'a>> {
-        self.children()
-            .filter_as::<PartitionEntryBoxView>()
-            .filter_map(Result::ok)
-    }
-
-    /// Returns the first FDSessionGroupBox child, if present.
-    pub fn segr(&self) -> Option<FDSessionGroupBoxView<'a>> {
-        self.children()
-            .find_as::<FDSessionGroupBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first GroupIdToNameBox child, if present.
-    pub fn gitn(&self) -> Option<GroupIdToNameBoxView<'a>> {
-        self.children()
-            .find_as::<GroupIdToNameBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> FDItemInformationBox for FDItemInformationBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
-        self.data.len() as u64
+        self.size
     }
 
     fn box_type(&self) -> BoxCode {
@@ -208,10 +161,6 @@ impl<'a> FDItemInformationBox for FDItemInformationBoxView<'a> {
 
     fn entry_count(&self) -> u16 {
         self.entry_count
-    }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
     }
 }
 
@@ -298,9 +247,7 @@ impl FDItemInformationBoxOwned {
     }
 }
 
-
 impl FDItemInformationBox for FDItemInformationBoxOwned {
-    type Child<'a> = &'a FDItemInformationChild;
 
     fn box_size(&self) -> u64 {
         self.serialized_size()
@@ -321,22 +268,23 @@ impl FDItemInformationBox for FDItemInformationBoxOwned {
     fn entry_count(&self) -> u16 {
         self.children.len() as u16
     }
+}
 
-    fn children(&self) -> impl Iterator<Item = &FDItemInformationChild> {
-        self.children.iter()
+impl BuildBox for FDItemInformationBoxOwned {
+    fn build(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        let view = FDItemInformationBoxView::new(iter.load_box(info))?;
+        let children = build_children(iter, info)?;
+        Ok(Self {
+            flags: view.flags(),
+            children,
+        })
     }
 }
 
-impl<T: FDItemInformationBox> From<&T> for FDItemInformationBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            flags: source.flags(),
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
-
-crate::boxes::container_box!(FDItemInformationBoxView);
+crate::boxes::container_box!(FDItemInformationBoxView, 6);
 
 #[cfg(test)]
 mod tests {
@@ -365,7 +313,7 @@ mod tests {
     fn roundtrip() {
         let data = make_fiin();
         let view = FDItemInformationBoxView::new(&data).unwrap();
-        let owned = FDItemInformationBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<FDItemInformationBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

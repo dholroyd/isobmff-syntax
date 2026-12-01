@@ -7,10 +7,12 @@
 //! }
 //! ```
 
-use crate::boxes::sdp::{self, SDPBox as _, SDPBoxOwned, SDPBoxView};
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::boxes::sdp::{self, SDPBox as _, SDPBoxOwned};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -52,57 +54,40 @@ impl HintTrackInfoChild {
     }
 }
 
-impl From<RawBox<'_>> for HintTrackInfoChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            sdp::BOX_TYPE => match SDPBoxView::new(raw.data()) {
-                Ok(v) => match SDPBoxOwned::try_from(&v) {
-                    Ok(owned) => Self::Sdp(owned),
-                    Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-                },
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for HintTrackInfoChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            sdp::BOX_TYPE => typed(iter, info, Self::Sdp),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&HintTrackInfoChild> for HintTrackInfoChild {
-    fn from(source: &HintTrackInfoChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing HintTrackInfoBox data.
 pub trait HintTrackInfoBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<HintTrackInfoChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw HintTrackInfoBox bytes.
 #[derive(Clone, Copy)]
 pub struct HintTrackInfoBoxView<'a> {
     data: &'a [u8],
-    header_size: usize,
+    size: u64,
 }
 
 impl<'a> HintTrackInfoBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
-        Ok(Self { data, header_size: header.header_size as usize })
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
+        Ok(Self { data, size: header.size })
     }
 
     /// Returns the underlying byte slice.
@@ -110,40 +95,21 @@ impl<'a> HintTrackInfoBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header_size..])
-    }
-
-    /// Returns the first SDPBox child, if any.
-    pub fn sdp(&self) -> Option<SDPBoxView<'a>> {
-        self.children()
-            .find_as::<SDPBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> HintTrackInfoBox for HintTrackInfoBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
-        self.data.len() as u64
+        self.size
     }
 
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
-    }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
     }
 }
 
 impl std::fmt::Debug for HintTrackInfoBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HintTrackInfoBoxView")
-            .field("children_count", &self.children().count())
             .finish()
     }
 }
@@ -189,8 +155,6 @@ impl HintTrackInfoBoxOwned {
 }
 
 impl HintTrackInfoBox for HintTrackInfoBoxOwned {
-    type Child<'a> = &'a HintTrackInfoChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -198,19 +162,9 @@ impl HintTrackInfoBox for HintTrackInfoBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &HintTrackInfoChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: HintTrackInfoBox> From<&T> for HintTrackInfoBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(HintTrackInfoBoxView, HintTrackInfoBoxOwned);
 
 crate::boxes::container_box!(HintTrackInfoBoxView);
 
@@ -258,15 +212,14 @@ mod tests {
     #[test]
     fn parse_empty_hnti() {
         let data = make_hnti();
-        let view = HintTrackInfoBoxView::new(&data).unwrap();
-        assert_eq!(view.children().count(), 0);
+        HintTrackInfoBoxView::new(&data).unwrap();
     }
 
     #[test]
     fn roundtrip() {
         let data = make_hnti();
         let view = HintTrackInfoBoxView::new(&data).unwrap();
-        let owned = HintTrackInfoBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<HintTrackInfoBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();
@@ -280,10 +233,8 @@ mod tests {
         let data = make_hnti_with_children(&[&sdp]);
 
         let view = HintTrackInfoBoxView::new(&data).unwrap();
-        assert!(view.sdp().is_some());
-        assert_eq!(view.sdp().unwrap().sdp_text_str(), Some("v=0"));
 
-        let owned = HintTrackInfoBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<HintTrackInfoBoxOwned>(view.as_bytes());
         assert!(owned.sdp().is_some());
         assert_eq!(owned.sdp().unwrap().sdp_text_str(), Some("v=0"));
 
@@ -299,7 +250,7 @@ mod tests {
         let data = make_hnti_with_children(&[&sdp, &unknown]);
 
         let view = HintTrackInfoBoxView::new(&data).unwrap();
-        let owned = HintTrackInfoBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<HintTrackInfoBoxOwned>(view.as_bytes());
 
         // Known child parsed
         assert!(owned.sdp().is_some());
@@ -313,15 +264,13 @@ mod tests {
     }
 
     #[test]
-    fn view_convenience_methods() {
+    fn lookup_finds_child_after_others() {
         let sdp = make_sdp_bytes();
         let unknown = make_unknown_box();
         let data = make_hnti_with_children(&[&unknown, &sdp]);
 
-        let view = HintTrackInfoBoxView::new(&data).unwrap();
-        // sdp() finds the sdp box even when it's not first
-        let sdp_view = view.sdp().unwrap();
-        assert_eq!(sdp_view.sdp_text_str(), Some("v=0"));
+        let owned = crate::build::build_bytes::<HintTrackInfoBoxOwned>(&data);
+        assert_eq!(owned.sdp().unwrap().sdp_text_str(), Some("v=0"));
     }
 
     #[test]
@@ -331,7 +280,7 @@ mod tests {
         let data = make_hnti_with_children(&[&sdp, &unknown]);
 
         let view = HintTrackInfoBoxView::new(&data).unwrap();
-        let owned = HintTrackInfoBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<HintTrackInfoBoxOwned>(view.as_bytes());
 
         assert_eq!(ChildBox::box_type(&owned.children[0]), BoxCode::SDP);
         assert_eq!(

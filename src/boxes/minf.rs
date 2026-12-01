@@ -8,29 +8,31 @@
 //! ```
 
 use crate::boxes::dinf::{
-    self, DataInformationBox as _, DataInformationBoxOwned, DataInformationBoxView,
+    self, DataInformationBox as _, DataInformationBoxOwned,
 };
 use crate::boxes::hmhd::{
-    self, HintMediaHeaderBox as _, HintMediaHeaderBoxOwned, HintMediaHeaderBoxView,
+    self, HintMediaHeaderBox as _, HintMediaHeaderBoxOwned,
 };
 use crate::boxes::nmhd::{
-    self, NullMediaHeaderBox as _, NullMediaHeaderBoxOwned, NullMediaHeaderBoxView,
+    self, NullMediaHeaderBox as _, NullMediaHeaderBoxOwned,
 };
 use crate::boxes::smhd::{
-    self, SoundMediaHeaderBox as _, SoundMediaHeaderBoxOwned, SoundMediaHeaderBoxView,
+    self, SoundMediaHeaderBox as _, SoundMediaHeaderBoxOwned,
 };
 use crate::boxes::stbl::{
-    self, SampleTableBox as _, SampleTableBoxOwned, SampleTableBoxView,
+    self, SampleTableBox as _, SampleTableBoxOwned,
 };
 use crate::boxes::sthd::{
-    self, SubtitleMediaHeaderBox as _, SubtitleMediaHeaderBoxOwned, SubtitleMediaHeaderBoxView,
+    self, SubtitleMediaHeaderBox as _, SubtitleMediaHeaderBoxOwned,
 };
 use crate::boxes::vmhd::{
-    self, VideoMediaHeaderBox as _, VideoMediaHeaderBoxOwned, VideoMediaHeaderBoxView,
+    self, VideoMediaHeaderBox as _, VideoMediaHeaderBoxOwned,
 };
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -102,63 +104,31 @@ impl MediaInformationChild {
     }
 }
 
-impl From<RawBox<'_>> for MediaInformationChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            vmhd::BOX_TYPE => match VideoMediaHeaderBoxView::new(raw.data()) {
-                Ok(v) => Self::Vmhd(VideoMediaHeaderBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            smhd::BOX_TYPE => match SoundMediaHeaderBoxView::new(raw.data()) {
-                Ok(v) => Self::Smhd(SoundMediaHeaderBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            hmhd::BOX_TYPE => match HintMediaHeaderBoxView::new(raw.data()) {
-                Ok(v) => Self::Hmhd(HintMediaHeaderBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            sthd::BOX_TYPE => match SubtitleMediaHeaderBoxView::new(raw.data()) {
-                Ok(v) => Self::Sthd(SubtitleMediaHeaderBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            nmhd::BOX_TYPE => match NullMediaHeaderBoxView::new(raw.data()) {
-                Ok(v) => Self::Nmhd(NullMediaHeaderBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            dinf::BOX_TYPE => match DataInformationBoxView::new(raw.data()) {
-                Ok(v) => Self::Dinf(DataInformationBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            stbl::BOX_TYPE => match SampleTableBoxView::new(raw.data()) {
-                Ok(v) => Self::Stbl(SampleTableBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for MediaInformationChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            vmhd::BOX_TYPE => typed(iter, info, Self::Vmhd),
+            smhd::BOX_TYPE => typed(iter, info, Self::Smhd),
+            hmhd::BOX_TYPE => typed(iter, info, Self::Hmhd),
+            sthd::BOX_TYPE => typed(iter, info, Self::Sthd),
+            nmhd::BOX_TYPE => typed(iter, info, Self::Nmhd),
+            dinf::BOX_TYPE => typed(iter, info, Self::Dinf),
+            stbl::BOX_TYPE => typed(iter, info, Self::Stbl),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&MediaInformationChild> for MediaInformationChild {
-    fn from(source: &MediaInformationChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing MediaInformationBox data.
 pub trait MediaInformationBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<MediaInformationChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw MediaInformationBox bytes.
@@ -172,7 +142,7 @@ impl<'a> MediaInformationBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
         Ok(Self { data, header })
     }
 
@@ -181,66 +151,9 @@ impl<'a> MediaInformationBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    #[inline]
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header.header_size as usize..])
-    }
-
-    /// Returns the first VideoMediaHeaderBox child, if present.
-    pub fn vmhd(&self) -> Option<VideoMediaHeaderBoxView<'a>> {
-        self.children()
-            .find_as::<VideoMediaHeaderBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first SoundMediaHeaderBox child, if present.
-    pub fn smhd(&self) -> Option<SoundMediaHeaderBoxView<'a>> {
-        self.children()
-            .find_as::<SoundMediaHeaderBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first HintMediaHeaderBox child, if present.
-    pub fn hmhd(&self) -> Option<HintMediaHeaderBoxView<'a>> {
-        self.children()
-            .find_as::<HintMediaHeaderBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first SubtitleMediaHeaderBox child, if present.
-    pub fn sthd(&self) -> Option<SubtitleMediaHeaderBoxView<'a>> {
-        self.children()
-            .find_as::<SubtitleMediaHeaderBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first NullMediaHeaderBox child, if present.
-    pub fn nmhd(&self) -> Option<NullMediaHeaderBoxView<'a>> {
-        self.children()
-            .find_as::<NullMediaHeaderBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first DataInformationBox child, if present.
-    pub fn dinf(&self) -> Option<DataInformationBoxView<'a>> {
-        self.children()
-            .find_as::<DataInformationBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the first SampleTableBox child, if present.
-    pub fn stbl(&self) -> Option<SampleTableBoxView<'a>> {
-        self.children()
-            .find_as::<SampleTableBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> MediaInformationBox for MediaInformationBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
         self.header.size
     }
@@ -248,21 +161,12 @@ impl<'a> MediaInformationBox for MediaInformationBoxView<'a> {
     fn box_type(&self) -> BoxCode {
         self.header.box_type
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for MediaInformationBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let child_types: Vec<_> = self
-            .children()
-            .map(|c| String::from_utf8_lossy(&c.header().box_type_bytes()).to_string())
-            .collect();
         f.debug_struct("MediaInformationBoxView")
             .field("box_size", &self.box_size())
-            .field("children", &child_types)
             .finish()
     }
 }
@@ -390,8 +294,6 @@ impl MediaInformationBoxOwned {
 }
 
 impl MediaInformationBox for MediaInformationBoxOwned {
-    type Child<'a> = &'a MediaInformationChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -399,19 +301,9 @@ impl MediaInformationBox for MediaInformationBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &MediaInformationChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: MediaInformationBox> From<&T> for MediaInformationBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(MediaInformationBoxView, MediaInformationBoxOwned);
 
 crate::boxes::container_box!(MediaInformationBoxView);
 
@@ -437,7 +329,7 @@ mod tests {
         data.extend_from_slice(&[0u8; 16]);
 
         let view = MediaInformationBoxView::new(&data).unwrap();
-        let owned = MediaInformationBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<MediaInformationBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

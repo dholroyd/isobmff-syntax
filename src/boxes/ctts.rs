@@ -20,7 +20,7 @@
 
 use crate::entries::FixedSizeEntries;
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -93,7 +93,7 @@ impl<'a> CompositionTimeToSampleBoxView<'a> {
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
         let version = header.version;
-        let fullbox_offset = header.validate(data, BOX_TYPE, Some(1), 4)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, Some(1), 4, SizeCheck::Exact)?;
 
         let entries_offset = fullbox_offset + 8;
         let entry_count = BigEndian::read_u32(&data[fullbox_offset + 4..fullbox_offset + 8]);
@@ -254,7 +254,7 @@ impl<T: CompositionTimeToSampleBox> From<&T> for CompositionTimeToSampleBoxOwned
     }
 }
 
-crate::boxes::leaf_box!(CompositionTimeToSampleBoxView);
+crate::boxes::leaf_box!(CompositionTimeToSampleBoxView, CompositionTimeToSampleBoxOwned);
 
 #[cfg(test)]
 mod tests {

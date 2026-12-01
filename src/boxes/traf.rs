@@ -7,19 +7,21 @@
 //! }
 //! ```
 
-use crate::boxes::saio::{self, SampleAuxiliaryInformationOffsetsBox as _, SampleAuxiliaryInformationOffsetsBoxOwned, SampleAuxiliaryInformationOffsetsBoxView};
-use crate::boxes::saiz::{self, SampleAuxiliaryInformationSizesBox as _, SampleAuxiliaryInformationSizesBoxOwned, SampleAuxiliaryInformationSizesBoxView};
-use crate::boxes::sbgp::{self, SampleToGroupBox as _, SampleToGroupBoxOwned, SampleToGroupBoxView};
-use crate::boxes::sdtp::{self, SampleDependencyTypeBox as _, SampleDependencyTypeBoxOwned, SampleDependencyTypeBoxView};
-use crate::boxes::senc::{self, SampleEncryptionBox as _, SampleEncryptionBoxOwned, SampleEncryptionBoxView};
-use crate::boxes::sgpd::{self, SampleGroupDescriptionBox as _, SampleGroupDescriptionBoxOwned, SampleGroupDescriptionBoxView};
-use crate::boxes::subs::{self, SubSampleInformationBox as _, SubSampleInformationBoxOwned, SubSampleInformationBoxView};
-use crate::boxes::tfdt::{self, TrackFragmentBaseMediaDecodeTimeBox as _, TrackFragmentBaseMediaDecodeTimeBoxOwned, TrackFragmentBaseMediaDecodeTimeBoxView};
-use crate::boxes::tfhd::{self, TrackFragmentHeaderBox as _, TrackFragmentHeaderBoxOwned, TrackFragmentHeaderBoxView};
-use crate::boxes::trun::{self, TrackRunBox as _, TrackRunBoxOwned, TrackRunBoxView};
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::boxes::saio::{self, SampleAuxiliaryInformationOffsetsBox as _, SampleAuxiliaryInformationOffsetsBoxOwned};
+use crate::boxes::saiz::{self, SampleAuxiliaryInformationSizesBox as _, SampleAuxiliaryInformationSizesBoxOwned};
+use crate::boxes::sbgp::{self, SampleToGroupBox as _, SampleToGroupBoxOwned};
+use crate::boxes::sdtp::{self, SampleDependencyTypeBox as _, SampleDependencyTypeBoxOwned};
+use crate::boxes::senc::{self, SampleEncryptionBox as _, SampleEncryptionBoxOwned};
+use crate::boxes::sgpd::{self, SampleGroupDescriptionBox as _, SampleGroupDescriptionBoxOwned};
+use crate::boxes::subs::{self, SubSampleInformationBox as _, SubSampleInformationBoxOwned};
+use crate::boxes::tfdt::{self, TrackFragmentBaseMediaDecodeTimeBox as _, TrackFragmentBaseMediaDecodeTimeBoxOwned};
+use crate::boxes::tfhd::{self, TrackFragmentHeaderBox as _, TrackFragmentHeaderBoxOwned};
+use crate::boxes::trun::{self, TrackRunBox as _, TrackRunBoxOwned};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildChild, opaque, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
 
@@ -100,84 +102,40 @@ impl TrackFragmentChild {
             Self::Saio(b) => b.write_to(writer),
             Self::Sdtp(b) => b.write_to(writer),
             Self::Subs(b) => b.write_to(writer),
-            Self::Senc(b) => b.write_to(writer, 0),
+            Self::Senc(b) => b.write_to(writer, senc::ASSUMED_IV_SIZE),
             Self::Other(o) => o.write_to(writer),
         }
     }
 }
 
-impl From<RawBox<'_>> for TrackFragmentChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        match raw.box_type() {
-            tfhd::BOX_TYPE => match TrackFragmentHeaderBoxView::new(raw.data()) {
-                Ok(v) => Self::Tfhd(TrackFragmentHeaderBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            tfdt::BOX_TYPE => match TrackFragmentBaseMediaDecodeTimeBoxView::new(raw.data()) {
-                Ok(v) => Self::Tfdt(TrackFragmentBaseMediaDecodeTimeBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            trun::BOX_TYPE => match TrackRunBoxView::new(raw.data()) {
-                Ok(v) => Self::Trun(TrackRunBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            sbgp::BOX_TYPE => match SampleToGroupBoxView::new(raw.data()) {
-                Ok(v) => Self::Sbgp(SampleToGroupBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            sgpd::BOX_TYPE => match SampleGroupDescriptionBoxView::new(raw.data()) {
-                Ok(v) => Self::Sgpd(SampleGroupDescriptionBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            saiz::BOX_TYPE => match SampleAuxiliaryInformationSizesBoxView::new(raw.data()) {
-                Ok(v) => Self::Saiz(SampleAuxiliaryInformationSizesBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            saio::BOX_TYPE => match SampleAuxiliaryInformationOffsetsBoxView::new(raw.data()) {
-                Ok(v) => Self::Saio(SampleAuxiliaryInformationOffsetsBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            sdtp::BOX_TYPE => match SampleDependencyTypeBoxView::new(raw.data()) {
-                Ok(v) => Self::Sdtp(SampleDependencyTypeBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            subs::BOX_TYPE => match SubSampleInformationBoxView::new(raw.data()) {
-                Ok(v) => match SubSampleInformationBoxOwned::try_from(&v) {
-                    Ok(owned) => Self::Subs(owned),
-                    Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-                },
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            senc::BOX_TYPE => match SampleEncryptionBoxView::new(raw.data()) {
-                Ok(v) => Self::Senc(SampleEncryptionBoxOwned::from(&v)),
-                Err(_) => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
-            },
-            _ => Self::Other(OpaqueBoxOwned::from_raw_box(&raw)),
+impl BuildChild for TrackFragmentChild {
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        match info.box_type {
+            tfhd::BOX_TYPE => typed(iter, info, Self::Tfhd),
+            tfdt::BOX_TYPE => typed(iter, info, Self::Tfdt),
+            trun::BOX_TYPE => typed(iter, info, Self::Trun),
+            sbgp::BOX_TYPE => typed(iter, info, Self::Sbgp),
+            sgpd::BOX_TYPE => typed(iter, info, Self::Sgpd),
+            saiz::BOX_TYPE => typed(iter, info, Self::Saiz),
+            saio::BOX_TYPE => typed(iter, info, Self::Saio),
+            sdtp::BOX_TYPE => typed(iter, info, Self::Sdtp),
+            subs::BOX_TYPE => typed(iter, info, Self::Subs),
+            senc::BOX_TYPE => typed(iter, info, Self::Senc),
+            _ => Ok(Self::Other(opaque(iter, info))),
         }
-    }
-}
-
-impl From<&TrackFragmentChild> for TrackFragmentChild {
-    fn from(source: &TrackFragmentChild) -> Self {
-        source.clone()
     }
 }
 
 /// Common interface for accessing TrackFragmentBox data.
 pub trait TrackFragmentBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<TrackFragmentChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw TrackFragmentBox bytes.
@@ -191,7 +149,7 @@ impl<'a> TrackFragmentBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
         Ok(Self { data, header })
     }
 
@@ -200,87 +158,9 @@ impl<'a> TrackFragmentBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    #[inline]
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header.header_size as usize..])
-    }
-
-    /// Returns the TrackFragmentHeaderBox child, if present.
-    pub fn tfhd(&self) -> Option<TrackFragmentHeaderBoxView<'a>> {
-        self.children()
-            .find_as::<TrackFragmentHeaderBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the TrackFragmentBaseMediaDecodeTimeBox child, if present.
-    pub fn tfdt(&self) -> Option<TrackFragmentBaseMediaDecodeTimeBoxView<'a>> {
-        self.children()
-            .find_as::<TrackFragmentBaseMediaDecodeTimeBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns an iterator over TrackRunBox children.
-    pub fn trun(&self) -> impl Iterator<Item = TrackRunBoxView<'a>> {
-        self.children()
-            .filter_as::<TrackRunBoxView>()
-            .filter_map(Result::ok)
-    }
-
-    /// Returns an iterator over SampleToGroupBox children.
-    pub fn sbgp(&self) -> impl Iterator<Item = SampleToGroupBoxView<'a>> {
-        self.children()
-            .filter_as::<SampleToGroupBoxView>()
-            .filter_map(Result::ok)
-    }
-
-    /// Returns an iterator over SampleGroupDescriptionBox children.
-    pub fn sgpd(&self) -> impl Iterator<Item = SampleGroupDescriptionBoxView<'a>> {
-        self.children()
-            .filter_as::<SampleGroupDescriptionBoxView>()
-            .filter_map(Result::ok)
-    }
-
-    /// Returns an iterator over SampleAuxiliaryInformationSizesBox children.
-    pub fn saiz(&self) -> impl Iterator<Item = SampleAuxiliaryInformationSizesBoxView<'a>> {
-        self.children()
-            .filter_as::<SampleAuxiliaryInformationSizesBoxView>()
-            .filter_map(Result::ok)
-    }
-
-    /// Returns an iterator over SampleAuxiliaryInformationOffsetsBox children.
-    pub fn saio(&self) -> impl Iterator<Item = SampleAuxiliaryInformationOffsetsBoxView<'a>> {
-        self.children()
-            .filter_as::<SampleAuxiliaryInformationOffsetsBoxView>()
-            .filter_map(Result::ok)
-    }
-
-    /// Returns the SampleDependencyTypeBox child, if present.
-    pub fn sdtp(&self) -> Option<SampleDependencyTypeBoxView<'a>> {
-        self.children()
-            .find_as::<SampleDependencyTypeBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the SubSampleInformationBox child, if present.
-    pub fn subs(&self) -> Option<SubSampleInformationBoxView<'a>> {
-        self.children()
-            .find_as::<SubSampleInformationBoxView>()
-            .and_then(Result::ok)
-    }
-
-    /// Returns the SampleEncryptionBox child, if present.
-    pub fn senc(&self) -> Option<SampleEncryptionBoxView<'a>> {
-        self.children()
-            .find_as::<SampleEncryptionBoxView>()
-            .and_then(Result::ok)
-    }
 }
 
 impl<'a> TrackFragmentBox for TrackFragmentBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
         self.header.size
     }
@@ -288,20 +168,12 @@ impl<'a> TrackFragmentBox for TrackFragmentBoxView<'a> {
     fn box_type(&self) -> BoxCode {
         self.header.box_type
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for TrackFragmentBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let child_types: Vec<_> = self.children()
-            .map(|c| String::from_utf8_lossy(&c.header().box_type_bytes()).to_string())
-            .collect();
         f.debug_struct("TrackFragmentBoxView")
             .field("box_size", &self.box_size())
-            .field("children", &child_types)
             .finish()
     }
 }
@@ -468,8 +340,6 @@ impl TrackFragmentBoxOwned {
 }
 
 impl TrackFragmentBox for TrackFragmentBoxOwned {
-    type Child<'a> = &'a TrackFragmentChild;
-
     fn box_size(&self) -> u64 {
         self.serialized_size()
     }
@@ -477,19 +347,9 @@ impl TrackFragmentBox for TrackFragmentBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &TrackFragmentChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: TrackFragmentBox> From<&T> for TrackFragmentBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(TrackFragmentBoxView, TrackFragmentBoxOwned);
 
 crate::boxes::container_box!(TrackFragmentBoxView);
 

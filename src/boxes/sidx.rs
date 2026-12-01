@@ -28,7 +28,7 @@
 
 use crate::entries::FixedSizeEntries;
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -141,7 +141,7 @@ impl<'a> SegmentIndexBoxView<'a> {
         let header = FullBoxHeader::parse(data, data.len())?;
         let version = header.version;
         let header_payload_size = if version == 1 { 28 } else { 20 };
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, header_payload_size)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, header_payload_size, SizeCheck::Exact)?;
 
         let ref_count_offset = fullbox_offset + 4 + header_payload_size - 2;
         let reference_count = BigEndian::read_u16(&data[ref_count_offset..ref_count_offset + 2]);
@@ -370,7 +370,7 @@ impl<T: SegmentIndexBox> From<&T> for SegmentIndexBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(SegmentIndexBoxView);
+crate::boxes::leaf_box!(SegmentIndexBoxView, SegmentIndexBoxOwned);
 
 #[cfg(test)]
 mod tests {

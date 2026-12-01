@@ -15,9 +15,11 @@
 //! }
 //! ```
 
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned};
+use crate::build::{BuildBox, BuildChild, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, FullBoxHeader, fullbox_header_size_for_payload, header_size_for_payload, write_box_header, write_fullbox_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, header_size_for_payload, write_box_header, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::{BoxCode, FourCC};
 use std::io::{self, Write};
@@ -28,19 +30,23 @@ pub const BOX_TYPE: BoxCode = BoxCode::TRGR;
 /// A typed child of a TrackGroupBox.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrackGroupChild {
-    /// An unknown or unrecognized child box.
+    /// A track group of any type.
+    Group(TrackGroupTypeBoxOwned),
+    /// A child box that could not be parsed.
     Other(OpaqueBoxOwned),
 }
 
 impl ChildBox for TrackGroupChild {
     fn box_type(&self) -> BoxCode {
         match self {
+            Self::Group(b) => TrackGroupTypeBox::box_type(b),
             Self::Other(o) => o.box_type(),
         }
     }
 
     fn box_size(&self) -> u64 {
         match self {
+            Self::Group(b) => TrackGroupTypeBox::box_size(b),
             Self::Other(o) => o.box_size(),
         }
     }
@@ -50,53 +56,64 @@ impl TrackGroupChild {
     /// Writes this child box to the given writer.
     pub fn write_to<W: Write>(&self, writer: &mut W) -> io::Result<()> {
         match self {
+            Self::Group(b) => b.write_to(writer),
             Self::Other(o) => o.write_to(writer),
         }
     }
 }
 
-impl From<RawBox<'_>> for TrackGroupChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        Self::Other(OpaqueBoxOwned::from_raw_box(&raw))
+impl BuildChild for TrackGroupChild {
+    /// Builds a child, whose type code is its type rather than identifying
+    /// its layout.
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        typed(iter, info, Self::Group)
     }
 }
 
-impl From<&TrackGroupChild> for TrackGroupChild {
-    fn from(source: &TrackGroupChild) -> Self {
-        source.clone()
+impl<T: TrackGroupTypeBox> From<&T> for TrackGroupTypeBoxOwned {
+    fn from(source: &T) -> Self {
+        Self {
+            track_group_type: source.track_group_type(),
+            flags: source.flags(),
+            track_group_id: source.track_group_id(),
+        }
+    }
+}
+
+impl BuildBox for TrackGroupTypeBoxOwned {
+    fn build(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        Ok(Self::from(&TrackGroupTypeBoxView::new(iter.load_box(info))?))
     }
 }
 
 /// Common interface for accessing TrackGroupBox data.
 pub trait TrackGroupBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<TrackGroupChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw TrackGroupBox bytes.
 #[derive(Clone, Copy)]
 pub struct TrackGroupBoxView<'a> {
     data: &'a [u8],
-    header_size: usize,
+    size: u64,
 }
 
 impl<'a> TrackGroupBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
-        Ok(Self { data, header_size: header.header_size as usize })
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
+        Ok(Self { data, size: header.size })
     }
 
     /// Returns the underlying byte slice.
@@ -104,33 +121,21 @@ impl<'a> TrackGroupBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header_size..])
-    }
 }
 
 impl<'a> TrackGroupBox for TrackGroupBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
-        self.data.len() as u64
+        self.size
     }
 
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
-    }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
     }
 }
 
 impl std::fmt::Debug for TrackGroupBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TrackGroupBoxView")
-            .field("children_count", &self.children().count())
             .finish()
     }
 }
@@ -168,9 +173,7 @@ impl TrackGroupBoxOwned {
     }
 }
 
-
 impl TrackGroupBox for TrackGroupBoxOwned {
-    type Child<'a> = &'a TrackGroupChild;
 
     fn box_size(&self) -> u64 {
         self.serialized_size()
@@ -179,19 +182,9 @@ impl TrackGroupBox for TrackGroupBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &TrackGroupChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: TrackGroupBox> From<&T> for TrackGroupBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(TrackGroupBoxView, TrackGroupBoxOwned);
 
 /// Common interface for accessing TrackGroupTypeBox data.
 ///
@@ -358,16 +351,6 @@ impl TrackGroupTypeBox for TrackGroupTypeBoxOwned {
     }
 }
 
-impl<T: TrackGroupTypeBox> From<&T> for TrackGroupTypeBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            track_group_type: source.track_group_type(),
-            flags: source.flags(),
-            track_group_id: source.track_group_id(),
-        }
-    }
-}
-
 crate::boxes::container_box!(TrackGroupBoxView);
 
 #[cfg(test)]
@@ -395,16 +378,14 @@ mod tests {
     #[test]
     fn parse_empty_trgr() {
         let data = make_trgr();
-        let view = TrackGroupBoxView::new(&data).unwrap();
-
-        assert_eq!(view.children().count(), 0);
+        TrackGroupBoxView::new(&data).unwrap();
     }
 
     #[test]
     fn roundtrip() {
         let data = make_trgr();
         let view = TrackGroupBoxView::new(&data).unwrap();
-        let owned = TrackGroupBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<TrackGroupBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

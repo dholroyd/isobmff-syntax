@@ -88,6 +88,14 @@ pub enum ParseError {
         /// The absolute file offset where the box header starts.
         box_offset: u64,
     },
+    /// There are unconsumed bytes at the end of a scope, but too few to hold the header for
+    /// another box.
+    TrailingBytes {
+        /// The number of bytes left in the scope (1 to 7).
+        remaining: u64,
+        /// The absolute file offset where the bytes start.
+        offset: u64,
+    },
 }
 
 /// Validates that `data[entries_offset..]` can hold `count` entries of
@@ -201,11 +209,25 @@ impl fmt::Display for ParseError {
                     box_type, box_offset, box_size, remaining
                 )
             }
+            ParseError::TrailingBytes { remaining, offset } => {
+                write!(
+                    f,
+                    "{} bytes at offset {} are too few to hold a box header",
+                    remaining, offset
+                )
+            }
         }
     }
 }
 
 impl std::error::Error for ParseError {}
+
+/// Lets a conversion that cannot fail stand in for one that can.
+impl From<std::convert::Infallible> for ParseError {
+    fn from(never: std::convert::Infallible) -> Self {
+        match never {}
+    }
+}
 
 /// Errors from reading and parsing boxes from a stream.
 ///

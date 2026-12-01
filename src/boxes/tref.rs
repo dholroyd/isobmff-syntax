@@ -14,9 +14,11 @@
 //! }
 //! ```
 
-use crate::container::{BoxIterator, ChildBox, OpaqueBoxOwned, RawBox};
+use crate::container::{ChildBox, OpaqueBoxOwned, RawBox};
+use crate::build::{BuildBox, BuildChild, typed};
 use crate::error::ParseError;
-use crate::header::{BoxHeader, header_size_for_payload, write_box_header};
+use crate::streaming::{BoxInfo, SliceBoxIterator};
+use crate::header::{BoxHeader, SizeCheck, header_size_for_payload, write_box_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -27,19 +29,23 @@ pub const BOX_TYPE: BoxCode = BoxCode::TREF;
 /// A typed child of a TrackReferenceBox.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrackReferenceChild {
-    /// An unknown or unrecognized child box.
+    /// A track reference of any type.
+    Reference(TrackReferenceTypeBoxOwned),
+    /// A child box that could not be parsed.
     Other(OpaqueBoxOwned),
 }
 
 impl ChildBox for TrackReferenceChild {
     fn box_type(&self) -> BoxCode {
         match self {
+            Self::Reference(b) => TrackReferenceTypeBox::box_type(b),
             Self::Other(o) => o.box_type(),
         }
     }
 
     fn box_size(&self) -> u64 {
         match self {
+            Self::Reference(b) => TrackReferenceTypeBox::box_size(b),
             Self::Other(o) => o.box_size(),
         }
     }
@@ -49,38 +55,48 @@ impl TrackReferenceChild {
     /// Writes this child box to the given writer.
     pub fn write_to<W: Write>(&self, writer: &mut W) -> io::Result<()> {
         match self {
+            Self::Reference(b) => b.write_to(writer),
             Self::Other(o) => o.write_to(writer),
         }
     }
 }
 
-impl From<RawBox<'_>> for TrackReferenceChild {
-    fn from(raw: RawBox<'_>) -> Self {
-        Self::Other(OpaqueBoxOwned::from_raw_box(&raw))
+impl BuildChild for TrackReferenceChild {
+    /// Builds a child, whose type code is its type rather than identifying
+    /// its layout.
+    fn build_child(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        typed(iter, info, Self::Reference)
     }
 }
 
-impl From<&TrackReferenceChild> for TrackReferenceChild {
-    fn from(source: &TrackReferenceChild) -> Self {
-        source.clone()
+impl<T: TrackReferenceTypeBox> From<&T> for TrackReferenceTypeBoxOwned {
+    fn from(source: &T) -> Self {
+        Self {
+            reference_type: source.box_type(),
+            track_ids: source.track_ids().collect(),
+        }
+    }
+}
+
+impl BuildBox for TrackReferenceTypeBoxOwned {
+    fn build(
+        iter: &mut SliceBoxIterator<'_>,
+        info: &BoxInfo,
+    ) -> Result<Self, ParseError> {
+        Ok(Self::from(&TrackReferenceTypeBoxView::new(iter.load_box(info))?))
     }
 }
 
 /// Common interface for accessing TrackReferenceBox data.
 pub trait TrackReferenceBox {
-    /// The type of child items yielded by the children iterator.
-    type Child<'a>: ChildBox + Into<TrackReferenceChild>
-    where
-        Self: 'a;
-
     /// Returns the total size of the box in bytes.
     fn box_size(&self) -> u64;
 
     /// Returns the box type.
     fn box_type(&self) -> BoxCode;
-
-    /// Returns an iterator over child boxes.
-    fn children(&self) -> impl Iterator<Item = Self::Child<'_>>;
 }
 
 /// A borrowing view over raw TrackReferenceBox bytes.
@@ -94,7 +110,7 @@ impl<'a> TrackReferenceBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = BoxHeader::parse(data, data.len())?;
-        header.validate(data, BOX_TYPE, 0)?;
+        header.validate(data, BOX_TYPE, 0, SizeCheck::Prefix)?;
         Ok(Self { data, header })
     }
 
@@ -103,16 +119,9 @@ impl<'a> TrackReferenceBoxView<'a> {
     pub fn as_bytes(&self) -> &'a [u8] {
         self.data
     }
-
-    /// Returns an iterator over child boxes.
-    pub fn children(&self) -> BoxIterator<'a> {
-        BoxIterator::new(&self.data[self.header.header_size as usize..])
-    }
 }
 
 impl<'a> TrackReferenceBox for TrackReferenceBoxView<'a> {
-    type Child<'b> = RawBox<'b> where Self: 'b;
-
     fn box_size(&self) -> u64 {
         self.header.size
     }
@@ -120,21 +129,12 @@ impl<'a> TrackReferenceBox for TrackReferenceBoxView<'a> {
     fn box_type(&self) -> BoxCode {
         self.header.box_type
     }
-
-    fn children(&self) -> impl Iterator<Item = RawBox<'_>> {
-        self.children()
-    }
 }
 
 impl std::fmt::Debug for TrackReferenceBoxView<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let child_types: Vec<_> = self
-            .children()
-            .map(|c| String::from_utf8_lossy(&c.header().box_type_bytes()).to_string())
-            .collect();
         f.debug_struct("TrackReferenceBoxView")
             .field("box_size", &self.box_size())
-            .field("reference_types", &child_types)
             .finish()
     }
 }
@@ -172,9 +172,7 @@ impl TrackReferenceBoxOwned {
     }
 }
 
-
 impl TrackReferenceBox for TrackReferenceBoxOwned {
-    type Child<'a> = &'a TrackReferenceChild;
 
     fn box_size(&self) -> u64 {
         self.serialized_size()
@@ -183,19 +181,9 @@ impl TrackReferenceBox for TrackReferenceBoxOwned {
     fn box_type(&self) -> BoxCode {
         BOX_TYPE
     }
-
-    fn children(&self) -> impl Iterator<Item = &TrackReferenceChild> {
-        self.children.iter()
-    }
 }
 
-impl<T: TrackReferenceBox> From<&T> for TrackReferenceBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            children: source.children().map(Into::into).collect(),
-        }
-    }
-}
+crate::boxes::container_build!(TrackReferenceBoxView, TrackReferenceBoxOwned);
 
 // ============================================================================
 // Track Reference Type Box (sync, hint, cdsc, dpnd, ipir, mpod, etc.)
@@ -364,15 +352,6 @@ impl TrackReferenceTypeBox for TrackReferenceTypeBoxOwned {
     }
 }
 
-impl<T: TrackReferenceTypeBox> From<&T> for TrackReferenceTypeBoxOwned {
-    fn from(source: &T) -> Self {
-        Self {
-            reference_type: source.box_type(),
-            track_ids: source.track_ids().collect(),
-        }
-    }
-}
-
 crate::boxes::container_box!(TrackReferenceBoxView);
 
 #[cfg(test)]
@@ -397,7 +376,7 @@ mod tests {
         data.extend_from_slice(b"tref");
 
         let view = TrackReferenceBoxView::new(&data).unwrap();
-        let owned = TrackReferenceBoxOwned::from(&view);
+        let owned = crate::build::build_bytes::<TrackReferenceBoxOwned>(view.as_bytes());
 
         let mut output = Vec::new();
         owned.write_to(&mut output).unwrap();

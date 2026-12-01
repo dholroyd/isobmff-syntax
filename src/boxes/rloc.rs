@@ -11,7 +11,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_fullbox_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_fullbox_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -51,7 +51,7 @@ impl<'a> RelativeLocationBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 8)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 8, SizeCheck::Exact)?;
         Ok(Self { data, fullbox_offset })
     }
 
@@ -177,7 +177,7 @@ impl<T: RelativeLocationBox> From<&T> for RelativeLocationBoxOwned {
     }
 }
 
-crate::boxes::leaf_box!(RelativeLocationBoxView);
+crate::boxes::leaf_box!(RelativeLocationBoxView, RelativeLocationBoxOwned);
 
 #[cfg(test)]
 mod tests {

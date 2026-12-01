@@ -26,7 +26,7 @@
 //! ```
 
 use crate::error::ParseError;
-use crate::header::{FullBoxHeader, fullbox_header_size_for_payload, write_box_header};
+use crate::header::{FullBoxHeader, SizeCheck, fullbox_header_size_for_payload, write_box_header};
 use byteorder::{BigEndian, ByteOrder, WriteBytesExt};
 use mp4ra_rust::BoxCode;
 use std::io::{self, Write};
@@ -178,7 +178,7 @@ impl<'a> SubSampleInformationBoxView<'a> {
     /// Creates a new view over the given bytes.
     pub fn new(data: &'a [u8]) -> Result<Self, ParseError> {
         let header = FullBoxHeader::parse(data, data.len())?;
-        let fullbox_offset = header.validate(data, BOX_TYPE, None, 4)?;
+        let fullbox_offset = header.validate(data, BOX_TYPE, None, 4, SizeCheck::Exact)?;
 
         let version = header.version;
         let entry_count = BigEndian::read_u32(&data[fullbox_offset + 4..fullbox_offset + 8]);
@@ -391,7 +391,7 @@ impl TryFrom<&SubSampleInformationBoxView<'_>> for SubSampleInformationBoxOwned 
     }
 }
 
-crate::boxes::leaf_box!(SubSampleInformationBoxView);
+crate::boxes::leaf_box!(SubSampleInformationBoxView, SubSampleInformationBoxOwned);
 
 #[cfg(test)]
 mod tests {
